@@ -1241,6 +1241,8 @@ public:
             std::vector<ObjectInstanceID> instances;
             // Zero-based logical filament selected when the brim was planned.
             unsigned int filament_id { unsigned(-1) };
+            // True when brim_filament was explicitly configured (> 0) for any instance in this brim.
+            bool explicit_filament { false };
         };
 
         ExtrusionEntityCollection skirt;
@@ -1601,6 +1603,7 @@ private:
     static bool append_support_extruders(const PrintObjectConfig &config, unsigned int num_extruders, std::vector<unsigned int> &extruders);
     void        append_tool_change_extruders(std::vector<unsigned int> &extruders) const;
     void        append_wipe_tower_extruder(std::vector<unsigned int> &extruders) const;
+    void        append_brim_extruders(std::vector<unsigned int> &extruders) const;
     void        update_shrinkage_compensation(size_t num_extruders, std::vector<int> &variant_index);
 
     PrintConfig                             m_config;

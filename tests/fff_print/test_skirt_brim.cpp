@@ -877,6 +877,148 @@ TEST_CASE("The root brim wraps a tilted segment's plate footprint instead of cov
     CHECK(count_in(116.5, 119.9, 121., 139.) > 0);
 }
 
+static std::set<int> brim_tools_for_role(const std::string &gcode_str, const std::string &role)
+{
+    std::set<int> tools;
+    int current_tool = 0;
+    GCodeReader reader;
+    reader.parse_buffer(gcode_str, [&](GCodeReader &self, const GCodeReader::GCodeLine &line) {
+        const std::string cmd(line.cmd());
+        if (cmd.size() >= 2 && cmd[0] == 'T' && std::isdigit(static_cast<unsigned char>(cmd[1])))
+            current_tool = std::stoi(cmd.substr(1));
+        else if (line.extruding(self) && std::string(line.comment()).find(role) != std::string::npos)
+            tools.insert(current_tool);
+    });
+    return tools;
+}
+
+static int count_tool_switches(const std::string &gcode_str)
+{
+    int switches = 0;
+    int current_tool = -1;
+    GCodeReader reader;
+    reader.parse_buffer(gcode_str, [&](GCodeReader &, const GCodeReader::GCodeLine &line) {
+        const std::string cmd(line.cmd());
+        if (cmd.size() >= 2 && cmd[0] == 'T' && std::isdigit(static_cast<unsigned char>(cmd[1]))) {
+            const int next_tool = std::stoi(cmd.substr(1));
+            if (current_tool != -1 && next_tool != current_tool)
+                ++switches;
+            current_tool = next_tool;
+        }
+    });
+    return switches;
+}
+
+TEST_CASE("brim_filament selects the brim extruder without adding an extra toolchange", "[SkirtBrim][MultiFilament]")
+{
+    // Layer 1 has bottom surface in filament 1 and outer/inner walls in filament 2;
+    // layers 2+ are entirely filament 2, so tool ordering prints filament 1 first on layer 1
+    // and switches once to filament 2. Setting brim_filament=2 waits for filament 2's pass
+    // instead of printing the brim during filament 1's pass.
+    auto make_cfg = [](const char *brim_filament) {
+        return multifilament_config(2, {
+            { "enable_prime_tower",         "0" },
+            { "gcode_comments",             "1" },
+            { "skirt_loops",                "0" },
+            { "brim_type",                  "outer_only" },
+            { "brim_width",                 "4" },
+            { "brim_filament",              brim_filament },
+            { "layer_height",               "0.2" },
+            { "initial_layer_print_height", "0.2" },
+            { "bottom_shell_layers",        "1" },
+            { "outer_wall_filament_id",     "2" },
+            { "inner_wall_filament_id",     "2" },
+            { "sparse_infill_filament_id",  "2" },
+            { "internal_solid_filament_id", "2" },
+            { "top_surface_filament_id",    "2" },
+            { "bottom_surface_filament_id", "1" },
+        });
+    };
+
+    const std::string default_gcode = slice({ cube(20.) }, make_cfg("0"));
+    const std::string explicit_gcode = slice({ cube(20.) }, make_cfg("2"));
+
+    CHECK(brim_tools_for_role(default_gcode, "brim") == std::set<int>{ 0 });
+    CHECK(brim_tools_for_role(explicit_gcode, "brim") == std::set<int>{ 1 });
+    CHECK(count_tool_switches(explicit_gcode) == count_tool_switches(default_gcode));
+}
+
+TEST_CASE("brim_filament emits the brim even when that filament has no other first-layer geometry", "[SkirtBrim][MultiFilament]")
+{
+    DynamicPrintConfig config = multifilament_config(2, {
+        { "enable_prime_tower",         "0" },
+        { "gcode_comments",             "1" },
+        { "skirt_loops",                "0" },
+        { "brim_type",                  "outer_only" },
+        { "brim_width",                 "4" },
+        { "brim_filament",              "2" },
+        { "layer_height",               "0.2" },
+        { "initial_layer_print_height", "0.2" },
+    });
+
+    const std::string gcode_str = slice({ cube(10.) }, config);
+    CHECK(brim_tools_for_role(gcode_str, "brim") == std::set<int>{ 1 });
+    CHECK(brim_tools_for_role(gcode_str, "perimeter") == std::set<int>{ 0 });
+}
+
+TEST_CASE("combine_brims respects differing explicit brim_filament assignments", "[SkirtBrim][MultiFilament]")
+{
+    auto run = [](const char *first_brim_fil, const char *second_brim_fil) {
+        Print print;
+        Model model;
+        DynamicPrintConfig config = multifilament_config(2, {
+            { "enable_prime_tower",         "0" },
+            { "gcode_comments",             "1" },
+            { "skirt_loops",                "0" },
+            { "brim_type",                  "outer_only" },
+            { "brim_width",                 "5" },
+            { "combine_brims",              "1" },
+            { "layer_height",               "0.2" },
+            { "initial_layer_print_height", "0.2" },
+        });
+        const std::vector<std::vector<ConfigBase::SetDeserializeItem>> overrides{
+            { { "brim_filament", first_brim_fil } },
+            { { "brim_filament", second_brim_fil } },
+        };
+        init_print(std::vector<TriangleMesh>{ cube(20.), cube(20.) }, print, model, config, &overrides, false);
+        model.objects[0]->instances[0]->set_offset(Vec3d(80., 100., 0.));
+        model.objects[1]->instances[0]->set_offset(Vec3d(104., 100., 0.));
+        print.apply(model, config);
+        const std::string gcode_str = gcode(print);
+        return std::make_pair(brim_count(print), brim_tools_for_role(gcode_str, "brim"));
+    };
+
+    SECTION("different explicit brim filaments stay separate") {
+        auto [count, tools] = run("1", "2");
+        CHECK(count == 2);
+        CHECK(tools == std::set<int>{ 0, 1 });
+    }
+
+    SECTION("matching explicit brim filaments still combine") {
+        auto [count, tools] = run("2", "2");
+        CHECK(count == 1);
+        CHECK(tools == std::set<int>{ 1 });
+    }
+}
+
+TEST_CASE("Print::validate rejects a mixed filament selected as brim_filament", "[SkirtBrim][MixedFilament]")
+{
+    DynamicPrintConfig config = multifilament_config(3, {
+        { "filament_is_mixed",         "0,0,1" },
+        { "filament_mixed_components", ";;1,2" },
+        { "enable_prime_tower",        "0" },
+        { "brim_type",                 "outer_only" },
+        { "brim_width",                "4" },
+        { "brim_filament",             "3" },
+    });
+    Print print;
+    Model model;
+    init_print({ cube(20.) }, print, model, config);
+    const StringObjectException err = print.validate();
+    CHECK_FALSE(err.string.empty());
+    CHECK(err.opt_key == "brim_filament");
+}
+
 TEST_CASE("Brim blocker suppresses brim in blocked regions", "[SkirtBrim][BrimBlocker]")
 {
     CHECK(ModelVolume::type_to_string(ModelVolumeType::BRIM_BLOCKER) == "brim_blocker");

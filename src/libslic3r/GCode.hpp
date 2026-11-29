@@ -455,9 +455,17 @@ private:
         const LayerTools &layer_tools,
         const Layer& layer,
         unsigned int extruder_id);
+    std::string emit_skirt_brim(const Print::SkirtBrimGroup::Brim &brim,
+        unsigned int extruder_id,
+        bool wait_for_owner_filament);
     std::string generate_object_brim(const Print &print,
         const PrintObject &object,
         size_t instance_id,
+        bool first_layer,
+        unsigned int extruder_id);
+    std::string generate_pending_brims_for_extruder(const Print &print,
+        const std::vector<LayerToPrint> &layers,
+        size_t single_object_instance_idx,
         bool first_layer,
         unsigned int extruder_id);
 

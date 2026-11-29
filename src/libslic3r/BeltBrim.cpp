@@ -386,6 +386,11 @@ bool PrintObject::has_belt_brim() const
 
 unsigned int PrintObject::belt_brim_filament() const
 {
+    if (m_config.brim_filament.value > 0) {
+        const unsigned int num_filaments = static_cast<unsigned int>(m_print->config().filament_diameter.size());
+        if (static_cast<unsigned int>(m_config.brim_filament.value) <= num_filaments)
+            return static_cast<unsigned int>(m_config.brim_filament.value);
+    }
     // Lowest positive outer-wall filament over the printing regions; 1 when none is set.
     unsigned int brim_filament = 0;
     for (size_t i = 0; i < this->num_printing_regions(); ++ i) {

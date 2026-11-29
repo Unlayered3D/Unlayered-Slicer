@@ -797,6 +797,7 @@ std::vector<unsigned int> Print::extruders(bool conside_custom_gcode) const
 
     if (conside_custom_gcode)
         this->append_tool_change_extruders(extruders);
+    this->append_brim_extruders(extruders);
     this->append_wipe_tower_extruder(extruders);
     sort_remove_duplicates(extruders);
     return extruders;
@@ -821,6 +822,21 @@ void Print::append_wipe_tower_extruder(std::vector<unsigned int> &extruders) con
     if (has_wipe_tower() && config().wipe_tower_filament != 0 && extruders.size() > 1) {
         assert(config().wipe_tower_filament > 0 && config().wipe_tower_filament <= int(config().filament_diameter.size()));
         extruders.emplace_back(config().wipe_tower_filament - 1); // config value is 1-based
+    }
+}
+
+void Print::append_brim_extruders(std::vector<unsigned int> &extruders) const
+{
+    const unsigned int num_extruders = static_cast<unsigned int>(m_config.filament_diameter.size());
+    for (const PrintObject *object : m_objects) {
+        const bool obj_has_brim = m_config.belt_printer.value ? object->has_belt_brim() : object->has_brim();
+        if (!obj_has_brim)
+            continue;
+        if (object->config().brim_filament.value > 0) {
+            const unsigned int ext = static_cast<unsigned int>(object->config().brim_filament.value - 1);
+            if (ext < num_extruders)
+                extruders.emplace_back(ext);
+        }
     }
 }
 
@@ -2612,6 +2628,22 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
                     return {_u8L("Variable layer height is not supported with Organic supports.") };
         }
 
+    // Brim is a single-layer physical extrusion and cannot use a mixed (virtual) filament slot.
+    {
+        const auto &is_mixed = m_config.filament_is_mixed.values;
+        for (const PrintObject *object : m_objects) {
+            const bool obj_has_brim = m_config.belt_printer.value ? object->has_belt_brim() : object->has_brim();
+            if (!obj_has_brim)
+                continue;
+            const int brim_fil = object->config().brim_filament.value;
+            if (brim_fil > 0) {
+                const size_t brim_idx = size_t(brim_fil - 1);
+                if (brim_idx < is_mixed.size() && is_mixed[brim_idx])
+                    return { L("The brim filament cannot be a mixed filament."), object->model_object(), "brim_filament" };
+            }
+        }
+    }
+
     if ((this->has_wipe_tower() || this->has_belt_purge_tower()) && ! m_objects.empty()) {   // BELT_MOD: the purge prism needs the same
         // Orca: wipe_tower_filament (issue #10971) is inserted into the tool order after
         // resolve_mixed_filaments has expanded every mixed (virtual) slot, so a mixed slot here
@@ -3417,7 +3449,13 @@ BoundingBox PrintObject::get_first_layer_bbox(float& a, float& layer_height, std
 // BBS: map print object with its first layer's first extruder
 std::map<ObjectID, unsigned int> getObjectExtruderMap(const Print& print) {
     std::map<ObjectID, unsigned int> objectExtruderMap;
+    const unsigned int num_filaments = static_cast<unsigned int>(print.config().filament_diameter.size());
     for (const PrintObject* object : print.objects()) {
+        if (object->config().brim_filament.value > 0 &&
+            static_cast<unsigned int>(object->config().brim_filament.value) <= num_filaments) {
+            objectExtruderMap.insert(std::make_pair(object->id(), static_cast<unsigned int>(object->config().brim_filament.value)));
+            continue;
+        }
         // BBS
         if (object->object_first_layer_wall_extruders.empty()){
             unsigned int objectFirstLayerFirstExtruder = print.config().filament_diameter.size();
@@ -5104,9 +5142,23 @@ void Print::_make_skirt()
                 return it == m_brimFilamentMap.end() ? std::nullopt :
                     std::optional<unsigned int>(it->second);
             };
+            const size_t num_filaments = m_config.filament_diameter.size();
+            auto brim_is_explicit = [this, num_filaments](const ObjectInstanceID& instance) {
+                const PrintObject *obj = this->get_object(instance.object_id);
+                return obj != nullptr && obj->config().brim_filament.value > 0 &&
+                    static_cast<size_t>(obj->config().brim_filament.value) <= num_filaments;
+            };
             auto compatible_brim_nozzles =
-                [this, &brim_filament, &brim_exclusion_regions, has_nozzle_specific_brim_exclusions]
+                [this, &brim_filament, &brim_is_explicit, &brim_exclusion_regions, has_nozzle_specific_brim_exclusions]
                 (const ObjectInstanceID& first, const ObjectInstanceID& second) {
+                    const bool first_explicit  = brim_is_explicit(first);
+                    const bool second_explicit = brim_is_explicit(second);
+                    if (first_explicit || second_explicit) {
+                        const std::optional<unsigned int> first_filament  = brim_filament(first);
+                        const std::optional<unsigned int> second_filament = brim_filament(second);
+                        if (!first_filament.has_value() || !second_filament.has_value() || *first_filament != *second_filament)
+                            return false;
+                    }
                     if (!has_nozzle_specific_brim_exclusions)
                         return true;
                     const std::optional<unsigned int> first_filament = brim_filament(first);
@@ -5122,7 +5174,7 @@ void Print::_make_skirt()
                 for (const ObjectInstanceID& instance : brim_instances) {
                     const std::optional<unsigned int> filament = brim_filament(instance);
                     if (filament.has_value())
-                        brims.push_back({ m_brimMapByInstance.at(instance), { instance }, *filament });
+                        brims.push_back({ m_brimMapByInstance.at(instance), { instance }, *filament, brim_is_explicit(instance) });
                 }
                 return brims;
             }
@@ -5165,9 +5217,10 @@ void Print::_make_skirt()
                 const std::optional<unsigned int> filament = brim_filament(instances.front());
                 if (!filament.has_value())
                     continue;
+                const bool explicit_filament = std::any_of(instances.begin(), instances.end(), brim_is_explicit);
                 if (instances.size() == 1) {
                     const ObjectInstanceID& instance = instances.front();
-                    brims.push_back({ m_brimMapByInstance.at(instance), { instance }, *filament });
+                    brims.push_back({ m_brimMapByInstance.at(instance), { instance }, *filament, explicit_filament });
                     continue;
                 }
 
@@ -5198,7 +5251,7 @@ void Print::_make_skirt()
 
                 Polygons islands_area;
                 brims.push_back({ makeBrimInfillFromPlateCoordinates(combined_area, *this, islands_area),
-                                  instances, *filament });
+                                  instances, *filament, explicit_filament });
             }
 
             return brims;

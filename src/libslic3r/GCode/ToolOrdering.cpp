@@ -1060,6 +1060,21 @@ void ToolOrdering::collect_extruders(const PrintObject &object, const std::vecto
         }
     }
 
+    // Explicit brim_filament on a flat-bed brim: ensure the chosen filament is scheduled
+    // on this object's first layer even if the object has no walls/infill in that filament.
+    if (!object.has_belt_brim() && !object.print()->config().belt_printer.value &&
+        object.has_brim() && object.config().brim_filament.value > 0 &&
+        !object.layers().empty() &&
+        std::abs(object.layers().front()->bottom_z()) < EPSILON &&
+        object.post_trafo_inverse().linear().isApprox(Matrix3d::Identity())) {
+        const unsigned int num_filaments = static_cast<unsigned int>(object.print()->config().filament_diameter.size());
+        const unsigned int brim_filament = static_cast<unsigned int>(object.config().brim_filament.value);
+        if (brim_filament <= num_filaments) {
+            LayerTools &first_lt = this->tools_for_layer(object.layers().front()->print_z);
+            first_lt.extruders.push_back(brim_filament);
+        }
+    }
+
     // BELT_MOD -- belt brim. Apron bands own their layers outright (below the object's first
     // layer nothing else claims an extruder there, and process_layer() would bail out at "Nothing
     // to extrude"); coincident bands print ON an object layer that may yield no instance visit (a

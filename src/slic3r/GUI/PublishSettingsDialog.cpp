@@ -394,6 +394,7 @@ std::set<size_t> project_used_filament_slots(const PresetBundle& bundle, const D
     const DynamicPrintConfig& print_cfg = bundle.prints.get_edited_preset().config;
     const int glb_support_intf   = print_cfg.opt_int("support_interface_filament");
     const int glb_support        = print_cfg.opt_int("support_filament");
+    const int glb_brim           = print_cfg.opt_int("brim_filament");
     const int glb_outer_wall     = print_cfg.opt_int("outer_wall_filament_id");
     const int glb_inner_wall     = print_cfg.opt_int("inner_wall_filament_id");
     const int glb_sparse_infill  = print_cfg.opt_int("sparse_infill_filament_id");
@@ -401,6 +402,7 @@ std::set<size_t> project_used_filament_slots(const PresetBundle& bundle, const D
     const int glb_top_surface    = print_cfg.opt_int("top_surface_filament_id");
     const int glb_bottom_surface = print_cfg.opt_int("bottom_surface_filament_id");
     const bool glb_support_on    = print_cfg.opt_bool("enable_support") || print_cfg.opt_int("raft_layers") > 0;
+    const bool glb_brim_on       = print_cfg.opt_int("brim_type") != int(BrimType::btNoBrim);
 
     for (ModelObject* mo : model.objects) {
         for (ModelVolume* mv : mo->volumes)
@@ -427,6 +429,16 @@ std::set<size_t> project_used_filament_slots(const PresetBundle& bundle, const D
                 add_1based(opt->getInt());
             else
                 add_1based(glb_support);
+        }
+
+        bool obj_brim = glb_brim_on;
+        if (const ConfigOption* b_opt = mo->config.option("brim_type"); b_opt != nullptr)
+            obj_brim = b_opt->getInt() != int(BrimType::btNoBrim);
+        if (obj_brim) {
+            if (const ConfigOption* opt = mo->config.option("brim_filament"); opt != nullptr && opt->getInt() != 0)
+                add_1based(opt->getInt());
+            else
+                add_1based(glb_brim);
         }
 
         auto obj_id = [&mo](const char* key) {

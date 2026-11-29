@@ -1106,6 +1106,35 @@ void make_brim(const Print& print, PrintTryCancel try_cancel, Polygons& islands_
             areas = diff_ex(areas, claimed_area);
             expolygons_append(claimed_area, areas);
         }
+    } else {
+        const size_t num_filaments = print.config().filament_diameter.size();
+        auto obj_has_explicit_brim_filament = [&print, num_filaments](const ObjectID &object_id) {
+            const PrintObject *obj = print.get_object(object_id);
+            return obj != nullptr && obj->config().brim_filament.value > 0 &&
+                static_cast<size_t>(obj->config().brim_filament.value) <= num_filaments;
+        };
+        std::map<ObjectID, unsigned int> obj_filament;
+        for (const auto &[obj_id, ext_1based] : objPrintVec)
+            obj_filament[obj_id] = ext_1based;
+        const bool any_explicit = std::any_of(brimAreaMap.begin(), brimAreaMap.end(),
+            [&](const auto &kv) { return obj_has_explicit_brim_filament(kv.first.object_id); });
+        if (any_explicit) {
+            struct ClaimedBrim {
+                unsigned int filament;
+                bool         explicit_filament;
+                ExPolygons   areas;
+            };
+            std::vector<ClaimedBrim> claimed;
+            claimed.reserve(brimAreaMap.size());
+            for (auto &[key, areas] : brimAreaMap) {
+                const bool         is_explicit = obj_has_explicit_brim_filament(key.object_id);
+                const unsigned int fil         = obj_filament.count(key.object_id) ? obj_filament.at(key.object_id) : 0u;
+                for (const ClaimedBrim &prev : claimed)
+                    if ((is_explicit || prev.explicit_filament) && fil != prev.filament)
+                        areas = diff_ex(areas, prev.areas);
+                claimed.push_back({ fil, is_explicit, areas });
+            }
+        }
     }
 
     // BBS: Find boundingbox of the first layer

@@ -3033,6 +3033,8 @@ std::vector<int> PartPlate::get_extruders(bool conside_custom_gcode, const Dynam
 	}
 	int glb_support_intf_extr = glb_config.opt_int("support_interface_filament");
 	int glb_support_extr = glb_config.opt_int("support_filament");
+	int glb_brim_extr = glb_config.opt_int("brim_filament");
+	bool glb_brim = glb_config.opt_int("brim_type") != int(BrimType::btNoBrim);
 	int glb_outer_wall_extr = glb_config.opt_int("outer_wall_filament_id");
 	int glb_inner_wall_extr = glb_config.opt_int("inner_wall_filament_id");
 	if (glb_outer_wall_extr == 0) glb_outer_wall_extr = glb_inner_wall_extr;
@@ -3096,6 +3098,19 @@ std::vector<int> PartPlate::get_extruders(bool conside_custom_gcode, const Dynam
                 plate_extruders.push_back(obj_support_extr);
             else if (glb_support_extr != 0)
                 plate_extruders.push_back(glb_support_extr);
+        }
+
+        bool obj_brim = glb_brim;
+        if (const ConfigOption* obj_brim_opt = mo->config.option("brim_type"); obj_brim_opt != nullptr)
+            obj_brim = obj_brim_opt->getInt() != int(BrimType::btNoBrim);
+        if (obj_brim) {
+            int obj_brim_extr = 0;
+            if (const ConfigOption* brim_extr_opt = mo->config.option("brim_filament"); brim_extr_opt != nullptr)
+                obj_brim_extr = brim_extr_opt->getInt();
+            if (obj_brim_extr != 0)
+                plate_extruders.push_back(obj_brim_extr);
+            else if (glb_brim_extr != 0)
+                plate_extruders.push_back(glb_brim_extr);
         }
 
 		int obj_outer_wall_extr = 0;
@@ -3204,6 +3219,8 @@ std::vector<int> PartPlate::get_extruders_under_cli(bool conside_custom_gcode, D
     // if 3mf file
     int glb_support_intf_extr = full_config.opt_int("support_interface_filament");
     int glb_support_extr = full_config.opt_int("support_filament");
+    int glb_brim_extr = full_config.opt_int("brim_filament");
+    bool glb_brim = full_config.opt_int("brim_type") != int(BrimType::btNoBrim);
 	int glb_outer_wall_extr = full_config.opt_int("outer_wall_filament_id");
 	int glb_inner_wall_extr = full_config.opt_int("inner_wall_filament_id");
 	if (glb_outer_wall_extr == 0) glb_outer_wall_extr = glb_inner_wall_extr;
@@ -3274,6 +3291,19 @@ std::vector<int> PartPlate::get_extruders_under_cli(bool conside_custom_gcode, D
                     plate_extruders.push_back(obj_support_extr);
                 else if (glb_support_extr != 0)
                     plate_extruders.push_back(glb_support_extr);
+            }
+
+            bool obj_brim = glb_brim;
+            if (const ConfigOption* obj_brim_opt = object->config.option("brim_type"); obj_brim_opt != nullptr)
+                obj_brim = obj_brim_opt->getInt() != int(BrimType::btNoBrim);
+            if (obj_brim) {
+                int obj_brim_extr = 0;
+                if (const ConfigOption* brim_extr_opt = object->config.option("brim_filament"); brim_extr_opt != nullptr)
+                    obj_brim_extr = brim_extr_opt->getInt();
+                if (obj_brim_extr != 0)
+                    plate_extruders.push_back(obj_brim_extr);
+                else if (glb_brim_extr != 0)
+                    plate_extruders.push_back(glb_brim_extr);
             }
 
 			int obj_outer_wall_extr = 0;
@@ -3579,6 +3609,12 @@ std::map<int, size_t> PartPlate::get_object_filament_extruders(
             filament_ids.emplace(support_filament);
         if (interface_filament > 0)
             filament_ids.emplace(interface_filament);
+    }
+
+    if (has_brim) {
+        const int brim_filament = effective_int("brim_filament");
+        if (brim_filament > 0)
+            filament_ids.emplace(brim_filament);
     }
 
     // A mixed filament prints with its component filaments.

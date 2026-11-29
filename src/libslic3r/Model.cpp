@@ -3977,6 +3977,13 @@ void ModelInstance::get_arrange_polygon(void *ap, const Slic3r::DynamicPrintConf
         if (op2 && (extruder_id = op2->getInt()) > 0) ret.extrude_ids.push_back(extruder_id);
     }
 
+    auto op_brim_type = object->get_config_value<ConfigOptionEnum<BrimType>>(config_global, "brim_type");
+    if (op_brim_type && op_brim_type->value != btNoBrim) {
+        auto op_brim_fil = object->get_config_value<ConfigOptionInt>(config_global, "brim_filament");
+        if (op_brim_fil && op_brim_fil->getInt() > 0)
+            ret.extrude_ids.push_back(op_brim_fil->getInt());
+    }
+
     ret.extrude_ids.erase(std::unique(ret.extrude_ids.begin(), ret.extrude_ids.end()), ret.extrude_ids.end());
     if (ret.extrude_ids.empty()) //the default extruder
         ret.extrude_ids.push_back(1);

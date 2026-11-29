@@ -7090,6 +7090,33 @@ LayerResult GCode::process_belt_brim_layer(const Print &print, const std::vector
     return result;
 }
 
+std::string GCode::emit_skirt_brim(const Print::SkirtBrimGroup::Brim &brim, unsigned int extruder_id, bool wait_for_owner_filament)
+{
+    std::string gcode;
+    // Combined brims and explicit brim_filament assignments have an owner filament.
+    // Waiting for that filament is required when each nozzle has different obstacles
+    // or when the user explicitly selected a brim filament.
+    // Otherwise retain Orca's established first-visit emission order.
+    if ((wait_for_owner_filament || brim.explicit_filament) && brim.filament_id != extruder_id)
+        return gcode;
+    const bool already_emitted = std::none_of(brim.instances.begin(), brim.instances.end(), [this](const ObjectInstanceID& instance) {
+        return m_objsWithBrim.find(instance) != m_objsWithBrim.end();
+    });
+    if (already_emitted || brim.brim.empty())
+        return gcode;
+
+    this->set_origin(0., 0.);
+    m_avoid_crossing_perimeters.use_external_mp();
+    for (const ExtrusionEntity* ee : brim.brim.entities)
+        if (ee != nullptr)
+            gcode += this->extrude_entity(*ee, "brim", NOZZLE_CONFIG(support_speed));
+    m_avoid_crossing_perimeters.use_external_mp(false);
+    m_avoid_crossing_perimeters.disable_once();
+    for (const ObjectInstanceID& instance : brim.instances)
+        m_objsWithBrim.erase(instance);
+    return gcode;
+}
+
 std::string GCode::generate_object_brim(const Print &print, const PrintObject &object, size_t instance_id, bool first_layer,
                                         unsigned int extruder_id)
 {
@@ -7098,32 +7125,6 @@ std::string GCode::generate_object_brim(const Print &print, const PrintObject &o
 
     const bool wait_for_owner_filament = has_bed_exclude_volumes(m_config) &&
         active_bed_exclude_volume_mode(m_config) != BedExcludeVolumeMode::Shared;
-    auto emit_brim = [this, extruder_id, wait_for_owner_filament](const ExtrusionEntityCollection& brim,
-                                         const std::vector<ObjectInstanceID>& instances,
-                                         const unsigned int brim_filament_id) {
-        std::string gcode;
-        // Combined brims have an explicit owner filament. Waiting for that
-        // filament is only required when each nozzle has different obstacles.
-        // Otherwise retain Orca's established first-visit emission order.
-        if (wait_for_owner_filament && brim_filament_id != extruder_id)
-            return gcode;
-        const bool already_emitted = std::none_of(instances.begin(), instances.end(), [this](const ObjectInstanceID& instance) {
-            return m_objsWithBrim.find(instance) != m_objsWithBrim.end();
-        });
-        if (already_emitted || brim.empty())
-            return gcode;
-
-        this->set_origin(0., 0.);
-        m_avoid_crossing_perimeters.use_external_mp();
-        for (const ExtrusionEntity* ee : brim.entities)
-            if (ee != nullptr)
-                gcode += this->extrude_entity(*ee, "brim", NOZZLE_CONFIG(support_speed));
-        m_avoid_crossing_perimeters.use_external_mp(false);
-        m_avoid_crossing_perimeters.disable_once();
-        for (const ObjectInstanceID& instance : instances)
-            m_objsWithBrim.erase(instance);
-        return gcode;
-    };
 
     const ObjectInstanceID object_instance_id{ object.id(), instance_id };
     const size_t group_idx = find_skirt_brim_group_idx(print, object.id(), instance_id);
@@ -7131,11 +7132,63 @@ std::string GCode::generate_object_brim(const Print &print, const PrintObject &o
         std::string gcode;
         for (const Print::SkirtBrimGroup::Brim& brim : print.skirt_brim_groups()[group_idx].brims)
             if (std::find(brim.instances.begin(), brim.instances.end(), object_instance_id) != brim.instances.end())
-                gcode += emit_brim(brim.brim, brim.instances, brim.filament_id);
+                gcode += emit_skirt_brim(brim, extruder_id, wait_for_owner_filament);
         return gcode;
     }
 
     return {};
+}
+
+std::string GCode::generate_pending_brims_for_extruder(const Print &print, const std::vector<LayerToPrint> &layers,
+                                                       size_t single_object_instance_idx, bool first_layer,
+                                                       unsigned int extruder_id)
+{
+    if (!first_layer || m_objsWithBrim.empty())
+        return {};
+
+    // Collect the object instances active on this layer so sequential (ByObject) printing
+    // never emits brims belonging to objects printed later.
+    std::set<ObjectInstanceID> active_instances;
+    for (const LayerToPrint &l : layers) {
+        const PrintObject *obj = l.original_object;
+        if (obj == nullptr)
+            continue;
+        if (single_object_instance_idx != size_t(-1)) {
+            if (single_object_instance_idx < obj->instances().size())
+                active_instances.insert({ obj->id(), single_object_instance_idx });
+        } else {
+            for (size_t inst_id = 0; inst_id < obj->instances().size(); ++inst_id)
+                active_instances.insert({ obj->id(), inst_id });
+        }
+    }
+    if (active_instances.empty())
+        return {};
+
+    const bool wait_for_owner_filament = has_bed_exclude_volumes(m_config) &&
+        active_bed_exclude_volume_mode(m_config) != BedExcludeVolumeMode::Shared;
+
+    std::string gcode;
+    for (const Print::SkirtBrimGroup &group : print.skirt_brim_groups()) {
+        for (const Print::SkirtBrimGroup::Brim &brim : group.brims) {
+            if (!(wait_for_owner_filament || brim.explicit_filament) || brim.filament_id != extruder_id || brim.brim.empty())
+                continue;
+            const bool touches_active_pending = std::any_of(brim.instances.begin(), brim.instances.end(),
+                [this, &active_instances](const ObjectInstanceID &inst) {
+                    return active_instances.count(inst) > 0 && m_objsWithBrim.count(inst) > 0;
+                });
+            if (!touches_active_pending)
+                continue;
+            m_writer.add_object_end_labels(gcode);
+            if (const PrintObject *obj = print.get_object(brim.instances.front().object_id); obj != nullptr) {
+                m_config.apply(print.default_region_config());
+                m_config.apply(obj->config(), true);
+                if (!obj->layers().empty())
+                    m_layer = obj->layers().front();
+            }
+            gcode += emit_skirt_brim(brim, extruder_id, wait_for_owner_filament);
+        }
+    }
+    return gcode;
 }
 
 // Bedslinger model. The heavier the bed load, the lower the achievable Y acceleration for a given
@@ -8697,6 +8750,11 @@ LayerResult GCode::process_layer(
                 }
             }
         }
+
+        // Emit any remaining first-layer brims explicitly owned by this extruder when
+        // the object had no other geometry in this extruder's pass.
+        if (first_layer && !print.has_belt_brim())
+            gcode += this->generate_pending_brims_for_extruder(print, layers, single_object_instance_idx, first_layer, extruder_id);
 
         // Mixed-color sublayer extrusion: if this extruder is a component of a mixed sublayer
         // group, extrude the mixed slot's geometry at the appropriate sub-Z with scaled flow.
