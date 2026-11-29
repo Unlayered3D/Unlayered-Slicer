@@ -74,6 +74,7 @@ public:
 
     std::string    ams_filament_id;
     std::string    m_filament_type;
+    bool           m_allow_zero_bed_temp = false;
 
     std::vector<Preset*> user_filaments;
 

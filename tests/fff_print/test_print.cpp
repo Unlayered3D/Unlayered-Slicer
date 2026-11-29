@@ -3390,3 +3390,92 @@ TEST_CASE("Changing G-code precision invalidates only G-code export", "[Print][R
     CHECK(print.objects().front()->is_step_done(posSlice));
     CHECK(print.objects().front()->is_step_done(posPerimeters));
 }
+
+TEST_CASE("filament_allow_zero_bed_temp suppresses zero bed temperature validation and export errors", "[Print][validate]")
+{
+    auto make_config = [](bool allow_zero_bed_temp) {
+        DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+        config.set_deserialize_strict({
+            { "support_multi_bed_types",            "1" },
+            { "curr_bed_type",                      "Textured PEI Plate" },
+            { "textured_plate_temp",                "0" },
+            { "textured_plate_temp_initial_layer",  "0" },
+            { "filament_allow_zero_bed_temp",       allow_zero_bed_temp ? "1" : "0" },
+        });
+        return config;
+    };
+
+    SECTION("disabled by default rejects 0C bed temperature in validate() and marks filament unprintable on first layer") {
+        DynamicPrintConfig config = make_config(false);
+        Print print;
+        Model model;
+        init_print({cube(10.0)}, print, model, config);
+
+        const StringObjectException err = print.validate();
+        CHECK(err.type == STRING_EXCEPT_FILAMENT_NOT_MATCH_BED_TYPE);
+        CHECK_FALSE(err.string.empty());
+
+        print.set_status_silent();
+        print.process();
+        const boost::filesystem::path temp = boost::filesystem::temp_directory_path() / boost::filesystem::unique_path("zero-bed-temp-deny-%%%%-%%%%.gcode");
+        GCodeProcessorResult result;
+        print.export_gcode(temp.string(), &result, nullptr);
+        boost::system::error_code ec;
+        boost::filesystem::remove(temp, ec);
+        CHECK(result.filament_printable_reuslt.has_value());
+        CHECK(result.filament_printable_reuslt.conflict_filament == std::vector<int>{0});
+    }
+
+    SECTION("enabled allows 0C bed temperature in validate() and during G-code export") {
+        DynamicPrintConfig config = make_config(true);
+        Print print;
+        Model model;
+        init_print({cube(10.0)}, print, model, config);
+
+        const StringObjectException err = print.validate();
+        CHECK(err.string.empty());
+
+        print.set_status_silent();
+        print.process();
+        const boost::filesystem::path temp = boost::filesystem::temp_directory_path() / boost::filesystem::unique_path("zero-bed-temp-allow-%%%%-%%%%.gcode");
+        GCodeProcessorResult result;
+        print.export_gcode(temp.string(), &result, nullptr);
+        boost::system::error_code ec;
+        boost::filesystem::remove(temp, ec);
+        CHECK_FALSE(result.filament_printable_reuslt.has_value());
+    }
+
+    SECTION("applies per-filament in multi-filament prints") {
+        DynamicPrintConfig config = multifilament_config(2, {
+            { "filament_self_index",                "1,2" },
+            { "support_multi_bed_types",            "1" },
+            { "curr_bed_type",                      "Textured PEI Plate" },
+            { "textured_plate_temp",                "0,0" },
+            { "textured_plate_temp_initial_layer",  "0,0" },
+            { "filament_allow_zero_bed_temp",       "1,0" },
+            { "enable_prime_tower",                 0 },
+        });
+        Print print;
+        Model model;
+        ModelObject *obj1 = model.add_object();
+        obj1->add_volume(cube(10.0));
+        obj1->config.set_key_value("extruder", new ConfigOptionInt(1));
+        obj1->add_instance()->set_offset(Vec3d(40., 40., 0.));
+        obj1->ensure_on_bed();
+
+        ModelObject *obj2 = model.add_object();
+        obj2->add_volume(cube(10.0));
+        obj2->config.set_key_value("extruder", new ConfigOptionInt(2));
+        obj2->add_instance()->set_offset(Vec3d(70., 40., 0.));
+        obj2->ensure_on_bed();
+
+        print.apply(model, config);
+
+        const StringObjectException err = print.validate();
+        CHECK(err.type == STRING_EXCEPT_FILAMENT_NOT_MATCH_BED_TYPE);
+        REQUIRE(err.params.size() >= 3);
+        // Extruder 1 (index 0) is allowed, so validation must fail specifically on extruder 2 (1-based "2").
+        CHECK(err.params[2] == "2");
+    }
+}
+

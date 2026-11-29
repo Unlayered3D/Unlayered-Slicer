@@ -3376,6 +3376,8 @@ void GCode::do_export(Print* print, const char* path, GCodeProcessorResult* resu
         const ConfigOptionInts *bed_temp_opt = m_config.option<ConfigOptionInts>(get_bed_temp_1st_layer_key(m_config.curr_bed_type));
         std::vector<int> conflict_filament;
         for(auto extruder_id : m_initial_layer_extruders){
+            if (!m_config.filament_allow_zero_bed_temp.values.empty() && m_config.filament_allow_zero_bed_temp.get_at(extruder_id))
+                continue;
             int cur_bed_temp = bed_temp_opt->get_at(extruder_id);
             if (cur_bed_temp == 0) {
                 conflict_filament.push_back(extruder_id);

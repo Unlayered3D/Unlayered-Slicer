@@ -1766,6 +1766,13 @@ void PrintConfigDef::init_fff_params()
     def->max = 300;
     def->set_default_value(new ConfigOptionInts{45});
 
+    def = this->add("filament_allow_zero_bed_temp", coBools);
+    def->label = L("Allow zero bed temperature");
+    def->full_label = L("Allow zero bed temperature");
+    def->tooltip = L("Ignore the check that treats a 0 bed temperature as incompatible with the build plate. Enable this for filaments that print on a cold (unheated) bed, such as PHA.");
+    def->mode = comSimple;
+    def->set_default_value(new ConfigOptionBools{ false });
+
     def = this->add("curr_bed_type", coEnum);
     def->label = L("Bed type");
     def->tooltip = L("Plate types supported by the printer");

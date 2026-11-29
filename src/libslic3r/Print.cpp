@@ -359,6 +359,7 @@ bool Print::invalidate_state_by_config_options(const ConfigOptionResolver & /* n
         "eng_plate_temp_initial_layer",
         "hot_plate_temp_initial_layer",
         "textured_plate_temp_initial_layer",
+        "filament_allow_zero_bed_temp",
         "gcode_add_line_number",
         "layer_change_gcode",
         "time_lapse_gcode",
@@ -2949,30 +2950,32 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
 
     // ORCA: check if bed type is compatible with all selected filaments
     if (is_BBL_printer() || m_config.support_multi_bed_types.value) {
-	    const t_config_enum_values* bed_type_keys_map = bed_type_def->enum_keys_map;
-	    for (unsigned int extruder_id : extruders) {
-	        const ConfigOptionInts* bed_temp_opt = m_config.option<ConfigOptionInts>(get_bed_temp_key(m_config.curr_bed_type));
-	        for (unsigned int extruder_id : extruders) {
-	            int curr_bed_temp = bed_temp_opt->get_at(extruder_id);
-	            if (curr_bed_temp == 0 && bed_type_keys_map != nullptr) {
-	                std::string bed_type_name;
-	                for (auto item : *bed_type_keys_map) {
-	                    if (item.second == m_config.curr_bed_type) {
-	                        bed_type_name = item.first;
-	                        break;
-	                    }
-	                }
+        const t_config_enum_values* bed_type_keys_map = bed_type_def->enum_keys_map;
+        const ConfigOptionInts* bed_temp_opt = m_config.option<ConfigOptionInts>(get_bed_temp_key(m_config.curr_bed_type));
+        if (bed_temp_opt != nullptr && bed_type_keys_map != nullptr) {
+            for (unsigned int extruder_id : extruders) {
+                if (!m_config.filament_allow_zero_bed_temp.values.empty() && m_config.filament_allow_zero_bed_temp.get_at(extruder_id))
+                    continue;
+                int curr_bed_temp = bed_temp_opt->get_at(extruder_id);
+                if (curr_bed_temp == 0) {
+                    std::string bed_type_name;
+                    for (auto item : *bed_type_keys_map) {
+                        if (item.second == m_config.curr_bed_type) {
+                            bed_type_name = item.first;
+                            break;
+                        }
+                    }
 
-	                StringObjectException except;
-	                except.string = Slic3r::format(L("Plate %d: %s does not support filament %s"), this->get_plate_index() + 1, L(bed_type_name), extruder_id + 1);
-	                except.string += "\n";
-	                except.type   = STRING_EXCEPT_FILAMENT_NOT_MATCH_BED_TYPE;
-	                except.params.push_back(std::to_string(this->get_plate_index() + 1));
-	                except.params.push_back(L(bed_type_name));
-	                except.params.push_back(std::to_string(extruder_id+1));
-	                except.object = nullptr;
-	                return except;
-	           }
+                    StringObjectException except;
+                    except.string = Slic3r::format(L("Plate %d: %s does not support filament %s"), this->get_plate_index() + 1, L(bed_type_name), extruder_id + 1);
+                    except.string += "\n";
+                    except.type   = STRING_EXCEPT_FILAMENT_NOT_MATCH_BED_TYPE;
+                    except.params.push_back(std::to_string(this->get_plate_index() + 1));
+                    except.params.push_back(L(bed_type_name));
+                    except.params.push_back(std::to_string(extruder_id+1));
+                    except.object = nullptr;
+                    return except;
+                }
             }
         }
     }

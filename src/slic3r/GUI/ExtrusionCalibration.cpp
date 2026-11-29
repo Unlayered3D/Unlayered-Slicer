@@ -412,7 +412,7 @@ void ExtrusionCalibration::update()
             m_button_cali->Hide();
             m_button_next_step->Hide();
         } else if (obj->is_extrusion_cali_finished()) {
-            if (m_bed_temp->GetTextCtrl()->GetValue().compare("0") == 0) {
+            if (!m_allow_zero_bed_temp && m_bed_temp->GetTextCtrl()->GetValue().compare("0") == 0) {
                 wxString tips = get_bed_type_incompatible(false);
                 show_info(true, true, tips);
             }
@@ -424,7 +424,7 @@ void ExtrusionCalibration::update()
             m_button_cali->Show();
             m_button_next_step->Show();
         } else {
-            if (m_bed_temp->GetTextCtrl()->GetValue().compare("0") == 0) {
+            if (!m_allow_zero_bed_temp && m_bed_temp->GetTextCtrl()->GetValue().compare("0") == 0) {
                 wxString tips = get_bed_type_incompatible(false);
                 show_info(true, true, tips);
             } else {
@@ -762,6 +762,7 @@ void ExtrusionCalibration::on_select_filament(wxCommandEvent &evt)
 
 void ExtrusionCalibration::update_filament_info()
 {
+    m_allow_zero_bed_temp = false;
     if (m_comboBox_filament->GetValue().IsEmpty()) {
         m_nozzle_temp->GetTextCtrl()->SetValue(wxEmptyString);
         m_bed_temp->GetTextCtrl()->SetValue(wxEmptyString);
@@ -776,6 +777,8 @@ void ExtrusionCalibration::update_filament_info()
             wxString filament_name = wxString::FromUTF8(filament_it->name);
             if (filament_name.compare(m_comboBox_filament->GetValue()) == 0) {
                 m_filament_type = filament_it->name;
+                const auto *opt_allow_zero_bed = filament_it->config.option<ConfigOptionBools>("filament_allow_zero_bed_temp");
+                m_allow_zero_bed_temp = opt_allow_zero_bed && !opt_allow_zero_bed->values.empty() && opt_allow_zero_bed->get_at(0);
 
                 if (obj) {
                     obj->extrusion_cali_filament_name = filament_it->name;

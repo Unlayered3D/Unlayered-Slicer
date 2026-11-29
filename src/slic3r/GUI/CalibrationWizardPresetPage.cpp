@@ -1600,7 +1600,10 @@ bool CalibrationPresetPage::is_filaments_compatiable(const std::map<int, Preset*
             bed_temp_int = opt_bed_temp_ints->get_at(0);
         }
 
-        if (bed_temp_int <= 0) {
+        const auto *opt_allow_zero_bed = item_preset->config.option<ConfigOptionBools>("filament_allow_zero_bed_temp");
+        const bool allow_zero_bed_temp = opt_allow_zero_bed && !opt_allow_zero_bed->values.empty() && opt_allow_zero_bed->get_at(0);
+
+        if (bed_temp_int < 0 || (bed_temp_int == 0 && !allow_zero_bed_temp)) {
             if (!item_preset->alias.empty())
                 incompatiable_filament_name = item_preset->alias;
             else
