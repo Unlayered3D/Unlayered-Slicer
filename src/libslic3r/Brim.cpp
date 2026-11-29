@@ -244,7 +244,7 @@ double getadhesionCoeff(const PrintObject* printObject)
     }
     double adhesionCoeff = 1;
     for (const ModelVolume* modelVolume : objectVolumes) {
-        if (modelVolume->is_precise_seam()) continue; // non-printing helper geometry
+        if (modelVolume->is_precise_seam() || modelVolume->is_brim_blocker()) continue; // non-printing helper geometry
         for (auto iter = extrudersFirstLayer.begin(); iter != extrudersFirstLayer.end(); iter++) {
             if (modelVolume->extruder_id() == *iter) {
                 if (Model::extruderParamsMap.find(modelVolume->extruder_id()) != Model::extruderParamsMap.end()) {
@@ -777,6 +777,8 @@ static ExPolygons outer_inner_brim_area(const Print& print,
                         }
                 auto objectIsland = offset_ex(*brim_slices, brim_offset, jtRound, SCALED_RESOLUTION);
                 append(no_brim_area_object, objectIsland);
+                if (ExPolygons brim_blockers = object->slice_first_layer_brim_blockers(); !brim_blockers.empty())
+                    expolygons_append(no_brim_area_object, std::move(brim_blockers));
 
                 brimToWrite.at(object->id()).obj = false;
                 for (size_t instance_idx = 0; instance_idx < object->instances().size(); ++instance_idx) {

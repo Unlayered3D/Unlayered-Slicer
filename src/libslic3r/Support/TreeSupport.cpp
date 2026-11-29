@@ -2280,6 +2280,9 @@ void TreeSupport::draw_circles()
     const double max_move_sq = sqr(double(scale_(m_object_config->support_line_width / 2)));
     if (m_object->support_layer_count() <= m_raft_layers)
         return;
+    const ExPolygons first_layer_brim_blockers = (m_raft_layers == 0 && ! non_root_segment)
+        ? m_object->slice_first_layer_brim_blockers()
+        : ExPolygons{};
     BOOST_LOG_TRIVIAL(info) << "draw_circles for object: " << m_object->model_object()->name;
 
     tbb::parallel_for(tbb::blocked_range<size_t>(0, m_ts_data->layer_heights.size()),
@@ -2389,12 +2392,25 @@ void TreeSupport::draw_circles()
                             }
                         }
                         if (obj_layer_nr == 0 && m_raft_layers == 0 && ! non_root_segment) {
+                            Polygon base_circle = circle;
                             double brim_width = !config.tree_support_auto_brim ? tree_brim_width : std::max(MIN_BRANCH_RADIUS_FIRST_LAYER, std::min(node.radius + node.dist_mm_to_top / (scale * branch_radius) * 0.5, MAX_BRANCH_RADIUS_FIRST_LAYER) - node.radius);
                             auto tmp=offset(circle, scale_(brim_width));
-                            if(!tmp.empty())
-                                circle = tmp[0];
+                            if (!tmp.empty()) {
+                                if (first_layer_brim_blockers.empty()) {
+                                    circle = tmp[0];
+                                    area = avoid_object_remove_extra_small_parts(ExPolygon(circle), get_collision(node.is_sharp_tail && node.distance_to_top <= 0));
+                                } else {
+                                    // Clip only the tree support brim expansion by brim blockers, keeping the trunk itself intact.
+                                    ExPolygons clipped = union_ex(diff_ex(ExPolygons{ ExPolygon(tmp[0]) }, first_layer_brim_blockers), ExPolygons{ ExPolygon(base_circle) });
+                                    for (const ExPolygon &poly : clipped)
+                                        append(area, avoid_object_remove_extra_small_parts(poly, get_collision(node.is_sharp_tail && node.distance_to_top <= 0)));
+                                }
+                            } else {
+                                area = avoid_object_remove_extra_small_parts(ExPolygon(circle), get_collision(node.is_sharp_tail && node.distance_to_top <= 0));
+                            }
+                        } else {
+                            area = avoid_object_remove_extra_small_parts(ExPolygon(circle), get_collision(node.is_sharp_tail && node.distance_to_top <= 0));
                         }
-                        area = avoid_object_remove_extra_small_parts(ExPolygon(circle), get_collision(node.is_sharp_tail && node.distance_to_top <= 0));
                         // area = diff_clipped({ ExPolygon(circle) }, get_collision(node.is_sharp_tail && node.distance_to_top <= 0));
 
                         if (!area.empty()) has_circle_node = true;

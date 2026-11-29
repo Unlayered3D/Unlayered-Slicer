@@ -2393,4 +2393,52 @@ std::vector<ExPolygons> PrintObject::slice_single_volume_regions(const ModelVolu
     return slice_volume(*volume, zs, params, [print]() { print->throw_if_canceled(); });
 }
 
+ExPolygons PrintObject::slice_first_layer_brim_blockers() const
+{
+    if (this->layers().empty())
+        return {};
+    auto it_volume     = this->model_object()->volumes.begin();
+    auto it_volume_end = this->model_object()->volumes.end();
+    for (; it_volume != it_volume_end && ! (*it_volume)->is_brim_blocker(); ++ it_volume) ;
+    if (it_volume == it_volume_end)
+        return {};
+
+    const Layer *first_layer = this->layers().front();
+    const double bottom_z    = first_layer->bottom_z();
+    const double top_z       = first_layer->print_z;
+    const double slice_z     = first_layer->slice_z;
+    const double height      = top_z - bottom_z;
+    const double eps         = std::min(1e-3 * std::max(height, 0.0), 0.01);
+
+    std::vector<float> zs;
+    if (height > 2. * EPSILON && float(bottom_z + eps) < float(slice_z) && float(slice_z) < float(top_z - eps))
+        zs = { float(bottom_z + eps), float(slice_z), float(top_z - eps) };
+    else
+        zs = { float(slice_z) };
+
+    const Print *print = this->print();
+    auto throw_on_cancel_callback = std::function<void()>([print]() { print->throw_if_canceled(); });
+    MeshSlicingParamsEx params;
+    params.trafo = this->object_to_slice();
+
+    ExPolygons blocked;
+    for (; it_volume != it_volume_end; ++ it_volume) {
+        if (! (*it_volume)->is_brim_blocker())
+            continue;
+        std::vector<ExPolygons> slices = slice_volume(*(*it_volume), zs, params, throw_on_cancel_callback);
+        for (ExPolygons &layer_slice : slices)
+            expolygons_append(blocked, std::move(layer_slice));
+    }
+    if (blocked.empty())
+        return blocked;
+
+    blocked = union_ex(blocked);
+    if (m_support_lean.active()) {
+        const Point shift = m_support_lean.shift_at(first_layer->print_z);
+        for (ExPolygon &poly : blocked)
+            poly.translate(shift);
+    }
+    return blocked;
+}
+
 } // namespace Slic3r

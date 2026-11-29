@@ -54,7 +54,7 @@ size you ask for is its size on the plate.
 
 | id | target | params | notes |
 |---|---|---|---|
-| `part.add` | object | `type` (part, negative, modifier (default), blocker, enforcer, infillMesh), `shape` (cube (default), cylinder, sphere, cone, disc, torus, url), `url`, `sizeMm` ([d] = largest side, or [x,y,z]), `positionMm`, `relativeTo` (plate (default) or object), `rotationDeg`, `name` | No position: the menu's spot, the object's left-front corner on the bed. `relativeTo: "object"` makes positionMm an offset from the object's bounding-box center, so `[0,0,h/2]` is the top. A part inherits the object's filament. |
+| `part.add` | object | `type` (part, negative, modifier (default), blocker, enforcer, infillMesh, brimBlocker), `shape` (cube (default), cylinder, sphere, cone, disc, torus, url), `url`, `sizeMm` ([d] = largest side, or [x,y,z]), `positionMm`, `relativeTo` (plate (default) or object), `rotationDeg`, `name` | No position: the menu's spot, the object's left-front corner on the bed. `relativeTo: "object"` makes positionMm an offset from the object's bounding-box center, so `[0,0,h/2]` is the top. A part inherits the object's filament. |
 | `part.setType` | volumes | `type` | Refuses to change an object's last solid part. Text and SVG parts can only be part, negative or modifier. |
 | `part.setFilament` | volumes | `filament` (0 = the object's, 1..n) | Parts and modifiers only. |
 | `part.rename`, `part.delete` | volume / volumes | `name` / `breakCutLink?` | Object-list part rows; registered with the object actions, see `objects.md`. The part menu's Center, Drop, Mirror and Order are `object.center` / `object.drop` / `object.mirror` / `object.order` with `target.volumes`. |

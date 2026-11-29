@@ -4227,7 +4227,7 @@ wxDataViewItem ObjectList::add_settings_item(wxDataViewItem parent_item, const D
         ModelVolumeType volume_type = m_objects_model->GetVolumeType(parent_item);
         // Precise Seam is non-printing helper geometry — no per-volume settings
         if (volume_type == ModelVolumeType::NEGATIVE_VOLUME || volume_type == ModelVolumeType::SUPPORT_BLOCKER || volume_type == ModelVolumeType::SUPPORT_ENFORCER ||
-            volume_type == ModelVolumeType::INFILL_MESH || is_precise_seam(volume_type))
+            volume_type == ModelVolumeType::INFILL_MESH || volume_type == ModelVolumeType::BRIM_BLOCKER || is_precise_seam(volume_type))
             return ret;
     }
 
@@ -6247,7 +6247,7 @@ void ObjectList::set_volume_type(ModelVolumeType new_type, bool preserve_ps_subt
     // This block must never be reachable under a healthy UI; if it ever logs, the UI guard has
     // been bypassed (new entry point, refactor, plugin, etc.) and should be investigated.
     if (new_type == ModelVolumeType::SUPPORT_BLOCKER || new_type == ModelVolumeType::SUPPORT_ENFORCER || new_type == ModelVolumeType::INFILL_MESH
-        || is_precise_seam(new_type)) {
+        || new_type == ModelVolumeType::BRIM_BLOCKER || is_precise_seam(new_type)) {
         const bool has_text_or_svg = std::any_of(volumes.begin(), volumes.end(),
             [](const VolumeSelection& sel) { return sel.volume->is_svg() || sel.volume->is_text(); });
         if (has_text_or_svg) {

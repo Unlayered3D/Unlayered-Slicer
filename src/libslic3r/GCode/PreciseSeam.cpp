@@ -770,6 +770,8 @@ static EnforcedBlockedSeamPoint convert_weak_modifier_type(ModelVolumeType type)
         case ModelVolumeType::PRECISE_SEAM_CENTER:
         case ModelVolumeType::PRECISE_SEAM_LEFT:
         case ModelVolumeType::PRECISE_SEAM_RIGHT:
+        case ModelVolumeType::INFILL_MESH:
+        case ModelVolumeType::BRIM_BLOCKER:
             break;
     }
     assert(false && "convert_weak_modifier_type called with non-weak type");

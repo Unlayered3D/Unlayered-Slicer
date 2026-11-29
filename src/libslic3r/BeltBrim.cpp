@@ -7,6 +7,8 @@
 #include "Polygon.hpp"
 #include "Print.hpp"
 #include "ShortestPath.hpp"
+#include "TriangleMesh.hpp"
+#include "TriangleMeshSlicer.hpp"
 
 #include <algorithm>
 #include <boost/log/trivial.hpp>
@@ -507,6 +509,45 @@ void make_belt_brim(PrintObject &object)
             low_side ? unscale<double>(bc.frame.from_axis == 0 ? keep_bb.min.x() : keep_bb.min.y()) : u_cut,
             low_side ? u_cut : unscale<double>(bc.frame.from_axis == 0 ? keep_bb.max.x() : keep_bb.max.y()));
         bc.region = keep.empty() ? ExPolygons{} : intersection_ex(bc.region, Polygons{ keep });
+    }
+
+    if (! bc.region.empty()) {
+        // Subtract any Brim Blocker volumes intersecting the belt contact surface.
+        bool has_brim_blockers = false;
+        for (const ModelVolume *mv : object.model_object()->volumes)
+            if (mv->is_brim_blocker()) { has_brim_blockers = true; break; }
+        if (has_brim_blockers) {
+            Transform3d belt_shear = Transform3d::Identity();
+            belt_shear(2, bc.frame.from_axis) = -bc.frame.shear;
+            belt_shear(2, 3)                  = -bc.frame.z0;
+            const Transform3d base_trafo      = belt_shear * object.object_to_slice();
+            const double h   = std::max(double(first.height), 0.01);
+            const double eps = std::min(1e-3 * h, 0.01);
+            std::vector<float> zs;
+            if (float(eps) < float(0.5 * h) && float(0.5 * h) < float(h - eps))
+                zs = { float(eps), float(0.5 * h), float(h - eps) };
+            else
+                zs = { float(0.5 * h) };
+            auto throw_on_cancel = [&print]() { if (print.canceled()) throw CanceledException(); };
+            ExPolygons blocked;
+            for (const ModelVolume *mv : object.model_object()->volumes) {
+                if (! mv->is_brim_blocker())
+                    continue;
+                indexed_triangle_set its = mv->mesh().its;
+                if (its.indices.empty())
+                    continue;
+                MeshSlicingParamsEx params;
+                params.trafo = base_trafo * mv->get_matrix();
+                if (params.trafo.linear().determinant() < 0.)
+                    its_flip_triangles(its);
+                std::vector<ExPolygons> slices = slice_mesh_ex(its, zs, params, throw_on_cancel);
+                throw_on_cancel();
+                for (ExPolygons &layer_slice : slices)
+                    expolygons_append(blocked, std::move(layer_slice));
+            }
+            if (! blocked.empty())
+                bc.region = diff_ex(bc.region, union_ex(blocked));
+        }
     }
 
     if (bc.region.empty())

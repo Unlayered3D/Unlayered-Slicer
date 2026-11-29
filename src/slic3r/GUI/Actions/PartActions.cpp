@@ -341,7 +341,7 @@ InvokeResult run_part_set_type(InvokeContext& ctx)
     // Text and SVG volumes carry emboss data only parts, negative parts and modifiers understand
     // (the Change type menu hides the other entries for them, see ObjectList::set_volume_type).
     if (new_type == ModelVolumeType::SUPPORT_BLOCKER || new_type == ModelVolumeType::SUPPORT_ENFORCER ||
-        new_type == ModelVolumeType::INFILL_MESH)
+        new_type == ModelVolumeType::INFILL_MESH || new_type == ModelVolumeType::BRIM_BLOCKER)
         for (const auto& ov : vols)
             if (ov.second->is_text() || ov.second->is_svg())
                 return InvokeResult::error(WAB_BAD_PARAMS, "a text or SVG part can only be a part, a negative part or a modifier",
@@ -669,7 +669,7 @@ void register_part_actions(Catalog& c)
         ActionDescriptor d;
         d.id      = "part.add";
         d.label   = "Add part";
-        d.summary = "Add a part, negative part, modifier, support blocker/enforcer or infill mesh to an object: a primitive "
+        d.summary = "Add a part, negative part, modifier, support blocker/enforcer, infill mesh or brim blocker to an object: a primitive "
                     "shape (cube, cylinder, sphere, cone, disc, torus) or a model file from a URL, with size, position and rotation.";
         d.risk    = Risk::Mutate;
         d.target  = {{"kind", "object"}, {"required", true}};
@@ -677,7 +677,7 @@ void register_part_actions(Catalog& c)
                     {"additionalProperties", false},
                     {"properties",
                      {{"type", type_schema("What the new volume is: a solid part, a negative part (subtracted), a settings "
-                                           "modifier, a support blocker/enforcer, or an infill mesh.",
+                                           "modifier, a support blocker/enforcer, an infill mesh, or a brim blocker.",
                                            "modifier")},
                       {"shape", {{"type", "string"},
                                  {"enum", {"cube", "cylinder", "sphere", "cone", "disc", "torus", "url"}},
@@ -707,7 +707,7 @@ void register_part_actions(Catalog& c)
         ActionDescriptor d;
         d.id      = "part.setType";
         d.label   = "Change type";
-        d.summary = "Change what parts are: solid part, negative part, modifier, support blocker, support enforcer or infill mesh.";
+        d.summary = "Change what parts are: solid part, negative part, modifier, support blocker, support enforcer, infill mesh or brim blocker.";
         d.target  = {{"kind", "volumes"}, {"required", true}};
         d.params  = {{"type", "object"},
                     {"additionalProperties", false},

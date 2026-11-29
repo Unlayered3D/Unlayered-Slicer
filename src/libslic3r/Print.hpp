@@ -632,6 +632,8 @@ public:
     std::vector<Polygons>       slice_support_volumes(const ModelVolumeType model_volume_type) const;
     std::vector<Polygons>       slice_support_blockers() const { return this->slice_support_volumes(ModelVolumeType::SUPPORT_BLOCKER); }
     std::vector<Polygons>       slice_support_enforcers() const { return this->slice_support_volumes(ModelVolumeType::SUPPORT_ENFORCER); }
+    // Slice brim blocker volumes intersecting the object's first layer (in object-local slice coordinates).
+    ExPolygons                  slice_first_layer_brim_blockers() const;
     // Preserve each connected region and its holes for perimeter clipping.
     std::vector<ExPolygons>     slice_single_volume_regions(const ModelVolume* volume) const;
 

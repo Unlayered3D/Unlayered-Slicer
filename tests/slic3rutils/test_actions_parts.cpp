@@ -227,6 +227,7 @@ TEST_CASE("Volume type names round-trip", "[actions][parts]")
     CHECK(parts::volume_type_from_name("lid") == ModelVolumeType::INVALID);
     CHECK(parts::volume_type_from_name("negative") == ModelVolumeType::NEGATIVE_VOLUME);
     CHECK(parts::volume_type_from_name("infillMesh") == ModelVolumeType::INFILL_MESH);
+    CHECK(parts::volume_type_from_name("brimBlocker") == ModelVolumeType::BRIM_BLOCKER);
 }
 
 TEST_CASE("Primitives have the menu's proportions and fit a requested size", "[actions][parts]")

@@ -25,7 +25,7 @@ TEST_CASE("Python exposes every seam mode and distinguishes strong weak and ordi
         bool weak;
     };
     // Explicit expectations protect enum registration and both predicate groups independently.
-    const std::array<Mode, 11> modes = {{
+    const std::array<Mode, 12> modes = {{
         {"PreciseSeamCenter", ModelVolumeType::PRECISE_SEAM_CENTER, true, false},
         {"PreciseSeamLeft", ModelVolumeType::PRECISE_SEAM_LEFT, true, false},
         {"PreciseSeamRight", ModelVolumeType::PRECISE_SEAM_RIGHT, true, false},
@@ -36,7 +36,8 @@ TEST_CASE("Python exposes every seam mode and distinguishes strong weak and ordi
         {"NegativeVolume", ModelVolumeType::NEGATIVE_VOLUME, false, false},
         {"ParameterModifier", ModelVolumeType::PARAMETER_MODIFIER, false, false},
         {"SupportEnforcer", ModelVolumeType::SUPPORT_ENFORCER, false, false},
-        {"SupportBlocker", ModelVolumeType::SUPPORT_BLOCKER, false, false}
+        {"SupportBlocker", ModelVolumeType::SUPPORT_BLOCKER, false, false},
+        {"BrimBlocker", ModelVolumeType::BRIM_BLOCKER, false, false}
     }};
 
     // Bootstrap holds the GIL on first initialization; acquire explicitly for an already-running interpreter too.

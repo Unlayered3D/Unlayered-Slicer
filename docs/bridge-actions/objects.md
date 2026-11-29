@@ -50,7 +50,7 @@ Object actions whose menu item also works on a part or a single instance declare
     "layerRanges": [{"zMin": 0, "zMax": 5, "overrides": ["layer_height"]}],
     "instances": [{"id", "index", "offset": [x,y,z], "rotationDeg": [x,y,z], "scale": [x,y,z],
                    "mirrored", "printable", "autoDrop", "plate", "bboxMm"}],
-    "volumes": [{"id", "index", "name", "type": "part|negative|modifier|blocker|enforcer|infillMesh",
+    "volumes": [{"id", "index", "name", "type": "part|negative|modifier|blocker|enforcer|infillMesh|brimBlocker",
                  "filament", "overrides", "paint": {"support","seam","fuzzy","color"},
                  "isText", "isSvg", "bboxMm",
                  "text"?: {"text", "font", "heightMm", "depthMm", "charGap", "lineGap", "boldness", "skew",

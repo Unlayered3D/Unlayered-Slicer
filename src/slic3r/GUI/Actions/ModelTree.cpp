@@ -77,6 +77,7 @@ const char* volume_type_name(ModelVolumeType type)
     case ModelVolumeType::SUPPORT_BLOCKER: return "blocker";
     case ModelVolumeType::SUPPORT_ENFORCER: return "enforcer";
     case ModelVolumeType::INFILL_MESH: return "infillMesh";
+    case ModelVolumeType::BRIM_BLOCKER: return "brimBlocker";
     default: return "invalid";
     }
 }

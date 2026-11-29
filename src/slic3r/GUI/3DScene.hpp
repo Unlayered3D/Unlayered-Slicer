@@ -107,6 +107,7 @@ public:
     static ColorRGBA SUPPORT_ENFORCER_COL;
     static ColorRGBA SUPPORT_BLOCKER_COL;
     static ColorRGBA INFILL_MESH_COL;
+    static ColorRGBA BRIM_BLOCKER_COL;
     static ColorRGBA MODEL_HIDDEN_COL;
     // Precise Seam modifier colors
     static ColorRGBA PRECISE_SEAM_CENTER_COL;

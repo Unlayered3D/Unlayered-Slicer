@@ -354,4 +354,5 @@ TEST_CASE("volume type wire names", "[actions][objects]")
     CHECK(std::string(volume_type_name(ModelVolumeType::SUPPORT_BLOCKER)) == "blocker");
     CHECK(std::string(volume_type_name(ModelVolumeType::SUPPORT_ENFORCER)) == "enforcer");
     CHECK(std::string(volume_type_name(ModelVolumeType::INFILL_MESH)) == "infillMesh");
+    CHECK(std::string(volume_type_name(ModelVolumeType::BRIM_BLOCKER)) == "brimBlocker");
 }

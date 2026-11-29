@@ -601,7 +601,7 @@ bool resolve_where(InvokeContext& ctx, bool part, Where& w, InvokeResult& err)
         w.mv = w.mo->volumes[size_t(w.vol_idx)];
         if (!w.mv->is_model_part() && !w.mv->is_modifier()) {
             err = InvokeResult::error(WAB_BAD_PARAMS, std::string("only parts and modifiers carry settings; this is a ") +
-                                                          (w.mv->is_negative_volume() ? "negative part" : "support blocker, enforcer or infill mesh"));
+                                                          (w.mv->is_negative_volume() ? "negative part" : "support blocker, enforcer, infill mesh or brim blocker"));
             return false;
         }
         w.config = &w.mv->config;

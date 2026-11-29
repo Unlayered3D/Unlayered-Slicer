@@ -32,7 +32,7 @@ std::string tree_version(const Model& model);
 // slicer.getPlate and slicer.setCutPlanes' reply.
 nlohmann::json cut_planes_json(const ModelObject& object);
 
-// The wire name of a volume type: part | negative | modifier | blocker | enforcer | infillMesh.
+// The wire name of a volume type: part | negative | modifier | blocker | enforcer | infillMesh | brimBlocker.
 const char* volume_type_name(ModelVolumeType type);
 
 }}} // namespace Slic3r::GUI::Actions

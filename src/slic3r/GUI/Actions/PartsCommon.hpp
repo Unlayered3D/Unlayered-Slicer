@@ -27,18 +27,19 @@ namespace Slic3r { namespace GUI { namespace Actions { namespace parts {
 // Wire names of the volume types an action may create or set ("part" is a solid model part).
 inline const std::vector<std::string>& volume_type_names()
 {
-    static const std::vector<std::string> names = {"part", "negative", "modifier", "blocker", "enforcer", "infillMesh"};
+    static const std::vector<std::string> names = {"part", "negative", "modifier", "blocker", "enforcer", "infillMesh", "brimBlocker"};
     return names;
 }
 
 inline ModelVolumeType volume_type_from_name(const std::string& name)
 {
-    if (name == "part")       return ModelVolumeType::MODEL_PART;
-    if (name == "negative")   return ModelVolumeType::NEGATIVE_VOLUME;
-    if (name == "modifier")   return ModelVolumeType::PARAMETER_MODIFIER;
-    if (name == "blocker")    return ModelVolumeType::SUPPORT_BLOCKER;
-    if (name == "enforcer")   return ModelVolumeType::SUPPORT_ENFORCER;
-    if (name == "infillMesh") return ModelVolumeType::INFILL_MESH;
+    if (name == "part")        return ModelVolumeType::MODEL_PART;
+    if (name == "negative")    return ModelVolumeType::NEGATIVE_VOLUME;
+    if (name == "modifier")    return ModelVolumeType::PARAMETER_MODIFIER;
+    if (name == "blocker")     return ModelVolumeType::SUPPORT_BLOCKER;
+    if (name == "enforcer")    return ModelVolumeType::SUPPORT_ENFORCER;
+    if (name == "infillMesh")  return ModelVolumeType::INFILL_MESH;
+    if (name == "brimBlocker") return ModelVolumeType::BRIM_BLOCKER;
     return ModelVolumeType::INVALID;
 }
 
@@ -51,6 +52,7 @@ inline std::string volume_type_name(ModelVolumeType t)
     case ModelVolumeType::SUPPORT_BLOCKER:    return "blocker";
     case ModelVolumeType::SUPPORT_ENFORCER:   return "enforcer";
     case ModelVolumeType::INFILL_MESH:        return "infillMesh";
+    case ModelVolumeType::BRIM_BLOCKER:       return "brimBlocker";
     default:                                  return "invalid";
     }
 }

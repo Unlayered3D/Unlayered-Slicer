@@ -374,7 +374,7 @@ wxBitmap SettingsFactory::get_category_bitmap(const std::string& category_name, 
 //-------------------------------------
 
 // Note: id accords to type of the sub-object (adding volume), so sequence of the menu items is important
-static const constexpr std::array<std::pair<const char *, const char *>, 12> ADD_VOLUME_MENU_ITEMS = {{
+static const constexpr std::array<std::pair<const char *, const char *>, 13> ADD_VOLUME_MENU_ITEMS = {{
     //       menu_item Name              menu_item bitmap name
         {L("Add Part"),              "menu_add_part" },           // ~ModelVolumeType::MODEL_PART
         {L("Add Negative Part"),     "menu_add_negative" },       // ~ModelVolumeType::NEGATIVE_VOLUME
@@ -389,6 +389,7 @@ static const constexpr std::array<std::pair<const char *, const char *>, 12> ADD
         {L("Add Precise Seam"),      "menu_precise_seam_blocked"},    // ~ModelVolumeType::PRECISE_SEAM_BLOCKED
         {L("Add Precise Seam"),      "menu_precise_seam_neutral"},    // ~ModelVolumeType::PRECISE_SEAM_NEUTRAL
         {L("Add Infill Mesh"),       "menu_add_modifier"},         // ~ModelVolumeType::INFILL_MESH (research/mesh-infill)
+        {L("Add Brim Blocker"),      "menu_brim_blocker"},         // ~ModelVolumeType::BRIM_BLOCKER
 }};
 
 // Note: id accords to type of the sub-object (adding volume), so sequence of the menu items is important
@@ -920,7 +921,8 @@ wxMenuItem* MenuFactory::append_menu_item_change_type(wxMenu* menu)
         // are already Precise Seam; subtype picking is done via the separate
         // "Precise Seam Type" submenu (see append_menu_item_precise_seam_submenu).
         { ModelVolumeType::PRECISE_SEAM_CENTER, _L("Precise Seam") },
-        { ModelVolumeType::INFILL_MESH,         _L("Infill Mesh") }
+        { ModelVolumeType::INFILL_MESH,         _L("Infill Mesh") },
+        { ModelVolumeType::BRIM_BLOCKER,        _L("Brim Blocker") }
     };
 
     for (const auto& info : types) {
@@ -962,7 +964,7 @@ wxMenuItem* MenuFactory::append_menu_item_change_type(wxMenu* menu)
 
                     // disable Support Enforcer/Blocker if selection contains svg or text
                     // (same applies to Precise Seam)
-                    if (vol != nullptr && (vol->is_svg() || vol->is_text()) && (type == ModelVolumeType::SUPPORT_BLOCKER || type == ModelVolumeType::SUPPORT_ENFORCER || type == ModelVolumeType::INFILL_MESH || is_precise_seam(type))){
+                    if (vol != nullptr && (vol->is_svg() || vol->is_text()) && (type == ModelVolumeType::SUPPORT_BLOCKER || type == ModelVolumeType::SUPPORT_ENFORCER || type == ModelVolumeType::INFILL_MESH || type == ModelVolumeType::BRIM_BLOCKER || is_precise_seam(type))){
                         evt.Enable(false);
                         break;
                     }

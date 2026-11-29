@@ -372,6 +372,9 @@ enum class ModelVolumeType : int {
     // of the object's sparse infill. Appended after upstream's types so their
     // values never shift; projects store the type by name (type_to_string).
     INFILL_MESH,
+    // Non-printing helper volume that suppresses brim generation wherever it
+    // intersects the first layer (or belt contact surface).
+    BRIM_BLOCKER,
 };
 
 // A single non-destructive cut plane, authored in the Prepare view and stored in the object's
@@ -1092,6 +1095,7 @@ public:
 	bool                is_modifier()           const { return m_type == ModelVolumeType::PARAMETER_MODIFIER; }
 	bool                is_support_enforcer()   const { return m_type == ModelVolumeType::SUPPORT_ENFORCER; }
 	bool                is_infill_mesh()        const { return m_type == ModelVolumeType::INFILL_MESH; }
+	bool                is_brim_blocker()       const { return m_type == ModelVolumeType::BRIM_BLOCKER; }
 	bool                is_support_blocker()    const { return m_type == ModelVolumeType::SUPPORT_BLOCKER; }
 	bool                is_support_modifier()   const { return m_type == ModelVolumeType::SUPPORT_BLOCKER || m_type == ModelVolumeType::SUPPORT_ENFORCER; }
 	// Check if this volume is any of the precise seam modifier subtypes

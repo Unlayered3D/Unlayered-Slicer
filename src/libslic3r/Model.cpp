@@ -2721,6 +2721,7 @@ std::vector<int> ModelVolume::get_extruders() const
         || m_type == ModelVolumeType::NEGATIVE_VOLUME
         || m_type == ModelVolumeType::SUPPORT_BLOCKER
         || m_type == ModelVolumeType::SUPPORT_ENFORCER
+        || m_type == ModelVolumeType::BRIM_BLOCKER
         || this->is_precise_seam()) // Precise Seam is non-printing helper geometry
         return std::vector<int>();
 
@@ -2927,6 +2928,8 @@ ModelVolumeType ModelVolume::type_from_string(const std::string &s)
 		return ModelVolumeType::SUPPORT_BLOCKER;
     if (s == "infill_mesh")
         return ModelVolumeType::INFILL_MESH;
+    if (s == "brim_blocker")
+        return ModelVolumeType::BRIM_BLOCKER;
     // Precise Seam types
     if (s == "precise_seam_center")
 		return ModelVolumeType::PRECISE_SEAM_CENTER;
@@ -2955,6 +2958,7 @@ std::string ModelVolume::type_to_string(const ModelVolumeType t)
 	case ModelVolumeType::SUPPORT_ENFORCER:   return "support_enforcer";
 	case ModelVolumeType::SUPPORT_BLOCKER:    return "support_blocker";
 	case ModelVolumeType::INFILL_MESH:        return "infill_mesh";
+	case ModelVolumeType::BRIM_BLOCKER:       return "brim_blocker";
 	case ModelVolumeType::PRECISE_SEAM_CENTER:   return "precise_seam_center";
 	case ModelVolumeType::PRECISE_SEAM_LEFT:     return "precise_seam_left";
 	case ModelVolumeType::PRECISE_SEAM_RIGHT:    return "precise_seam_right";

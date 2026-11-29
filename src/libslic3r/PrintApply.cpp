@@ -48,9 +48,9 @@ namespace Slic3r {
 // static is not accepted by gcc if declared as a friend of ModelObject.
 // Auxiliary volumes: those that never contribute sliced geometry and can therefore be swapped
 // into the Print's ModelObject copy without invalidating the slicing step -- support
-// blockers/enforcers, precise seam modifiers, and infill meshes (consumed by
-// prepare_mesh_infill_data only).
-static inline bool model_volume_is_auxiliary(const ModelVolume &mv) { return mv.is_support_modifier() || mv.is_precise_seam() || mv.is_infill_mesh(); }
+// blockers/enforcers, precise seam modifiers, infill meshes (consumed by
+// prepare_mesh_infill_data only), and brim blockers (consumed by brim / belt brim / tree brim).
+static inline bool model_volume_is_auxiliary(const ModelVolume &mv) { return mv.is_support_modifier() || mv.is_precise_seam() || mv.is_infill_mesh() || mv.is_brim_blocker(); }
 
 /* static */ void model_volume_list_update_supports_and_seams(ModelObject &model_object_dst, const ModelObject &model_object_new)
 {
@@ -72,11 +72,8 @@ static inline bool model_volume_is_auxiliary(const ModelVolume &mv) { return mv.
             assert(! it->second); // not consumed yet
             it->second = true;
             ModelVolume *model_volume_dst = const_cast<ModelVolume*>(it->first);
-            // Type may switch within support family, within precise_seam family, or between them.
-            assert((model_volume_dst->is_support_modifier() && model_volume_src->is_support_modifier()) ||
-                   (model_volume_dst->is_precise_seam()     && model_volume_src->is_precise_seam())     ||
-                   (model_volume_dst->is_support_modifier() && model_volume_src->is_precise_seam())     ||
-                   (model_volume_dst->is_precise_seam()     && model_volume_src->is_support_modifier()) ||
+            // Type may switch freely among auxiliary volume families.
+            assert((model_volume_is_auxiliary(*model_volume_dst) && model_volume_is_auxiliary(*model_volume_src)) ||
                    model_volume_dst->type() == model_volume_src->type());
             model_object_dst.volumes.emplace_back(model_volume_dst);
             if (model_volume_is_auxiliary(*model_volume_dst)) {
@@ -1946,6 +1943,7 @@ Print::ApplyStatus Print::apply(const Model &model, DynamicPrintConfig new_full_
         // Infill meshes are consumed by prepare_mesh_infill_data (posPrepareInfill), never sliced
         // as bodies: a change re-runs infill preparation and nothing before it.
         bool infill_meshes_differ       = model_volume_list_changed(model_object, model_object_new, ModelVolumeType::INFILL_MESH);
+        bool brim_blockers_differ       = model_volume_list_changed(model_object, model_object_new, ModelVolumeType::BRIM_BLOCKER);
         bool precise_seam_differ        = model_volume_list_changed(model_object, model_object_new, precise_seam_types);
         bool layer_height_ranges_differ = ! layer_height_ranges_equal(model_object.layer_config_ranges, model_object_new.layer_config_ranges, model_object_new.layer_height_profile.empty());
         bool model_origin_translation_differ = model_object.origin_translation != model_object_new.origin_translation;
@@ -2003,9 +2001,18 @@ Print::ApplyStatus Print::apply(const Model &model, DynamicPrintConfig new_full_
             } else if (model_custom_seam_data_changed(model_object, model_object_new)) {
                 update_apply_status(this->invalidate_step(psGCodeExport));
             }
-            // Synchronize both families once, after cancellation and all affected-step invalidations.
-            // This also handles type changes between supports and Precise Seam before copying configs below.
-            if (supports_differ || infill_meshes_differ || precise_seam_differ)
+            if (brim_blockers_differ) {
+                this->call_cancel_callback();
+                update_apply_status(false);
+                update_apply_status(this->invalidate_step(psSkirtBrim));
+                for (const PrintObjectStatus &print_object_status : print_objects_range) {
+                    if (print_object_status.print_object->has_belt_brim() || print_object_status.print_object->has_support_material())
+                        update_apply_status(print_object_status.print_object->invalidate_step(posSupportMaterial));
+                }
+            }
+            // Synchronize auxiliary families once, after cancellation and all affected-step invalidations.
+            // This also handles type changes between supports, infill meshes, brim blockers and Precise Seam before copying configs below.
+            if (supports_differ || infill_meshes_differ || precise_seam_differ || brim_blockers_differ)
                 model_volume_list_update_supports_and_seams(model_object, model_object_new);
             if (brim_points_differ) {
                 model_object.brim_points = model_object_new.brim_points;

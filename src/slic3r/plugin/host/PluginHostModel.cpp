@@ -44,7 +44,8 @@ void host_bindings::register_model(py::module_& host)
         .value("PreciseSeamEnforced", ModelVolumeType::PRECISE_SEAM_ENFORCED)
         .value("PreciseSeamBlocked", ModelVolumeType::PRECISE_SEAM_BLOCKED)
         .value("PreciseSeamNeutral", ModelVolumeType::PRECISE_SEAM_NEUTRAL)
-        .value("InfillMesh", ModelVolumeType::INFILL_MESH);
+        .value("InfillMesh", ModelVolumeType::INFILL_MESH)
+        .value("BrimBlocker", ModelVolumeType::BRIM_BLOCKER);
 
     py::class_<ModelVolume, std::unique_ptr<ModelVolume, py::nodelete>>(host, "ModelVolume")
         .def("id", [](const ModelVolume& volume) { return volume.id().id; })
@@ -56,6 +57,7 @@ void host_bindings::register_model(py::module_& host)
         .def("is_support_enforcer", &ModelVolume::is_support_enforcer)
         .def("is_support_blocker", &ModelVolume::is_support_blocker)
         .def("is_support_modifier", &ModelVolume::is_support_modifier)
+        .def("is_brim_blocker", &ModelVolume::is_brim_blocker)
         // Let plugins identify seam helper geometry without relying on enum ordering.
         .def("is_precise_seam", &ModelVolume::is_precise_seam)
         .def("is_precise_seam_strong", &ModelVolume::is_precise_seam_strong)

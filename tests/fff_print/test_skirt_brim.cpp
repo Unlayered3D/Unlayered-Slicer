@@ -876,3 +876,159 @@ TEST_CASE("The root brim wraps a tilted segment's plate footprint instead of cov
     // ...and still round the root itself.
     CHECK(count_in(116.5, 119.9, 121., 139.) > 0);
 }
+
+TEST_CASE("Brim blocker suppresses brim in blocked regions", "[SkirtBrim][BrimBlocker]")
+{
+    CHECK(ModelVolume::type_to_string(ModelVolumeType::BRIM_BLOCKER) == "brim_blocker");
+    CHECK(ModelVolume::type_from_string("brim_blocker") == ModelVolumeType::BRIM_BLOCKER);
+
+    auto collect_brim_points = [](Print &print) {
+        const Vec3d plate_origin = print.get_plate_origin();
+        const Point plate_shift(scaled(plate_origin.x()), scaled(plate_origin.y()));
+        Points pts;
+        for (const auto &kv : print.get_brimMap()) {
+            Polylines paths;
+            kv.second.collect_polylines(paths);
+            for (const Polyline &path : paths)
+                for (const Line &line : path.lines()) {
+                    const int steps = std::max(1, int(unscale<double>(line.length()) / 0.25));
+                    for (int i = 0; i <= steps; ++ i)
+                        pts.push_back(line.a + ((line.b - line.a).cast<double>() * (double(i) / steps)).cast<coord_t>() - plate_shift);
+                }
+        }
+        return pts;
+    };
+
+    auto count_in = [](const Points &pts, double x0, double x1, double y0, double y1) {
+        return std::count_if(pts.begin(), pts.end(), [=](const Point &pt) {
+            const double x = unscale<double>(pt.x()), y = unscale<double>(pt.y());
+            return x > x0 && x < x1 && y > y0 && y < y1;
+        });
+    };
+
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({
+        { "layer_height",               0.2 },
+        { "initial_layer_print_height", 0.2 },
+        { "skirt_loops",                0 },
+        { "brim_type",                  "outer_only" },
+        { "brim_width",                 5 },
+        { "brim_object_gap",            0 },
+    });
+
+    auto make_base_model = []() {
+        Model model;
+        ModelObject *object = model.add_object();
+        object->add_volume(Test::cube(20.), ModelVolumeType::MODEL_PART, false);
+        object->add_instance()->set_offset(Vec3d(100., 100., 0.));
+        return model;
+    };
+
+    SECTION("Partial brim blocker removes brim only on the blocked side") {
+        Model model = make_base_model();
+        ModelObject *object = model.objects.front();
+        // Cover the +X side of the 20mm cube's outer brim (cube spans [0,20]x[0,20] in object coords).
+        ModelVolume *blocker = object->add_volume(make_cube(10., 32., 10.), ModelVolumeType::BRIM_BLOCKER, false);
+        blocker->set_offset(Vec3d(19., -6., 0.));
+        CHECK(blocker->is_brim_blocker());
+        CHECK(blocker->get_extruders().empty());
+
+        Print print;
+        print.apply(model, config);
+        print.process();
+
+        const Points pts = collect_brim_points(print);
+        REQUIRE_FALSE(pts.empty());
+        // Blocked +X side (plate x in [120.2, 125.5], y in [101, 119]) has no brim.
+        CHECK(count_in(pts, 120.2, 125.5, 101., 119.) == 0);
+        // Unblocked -X, -Y, +Y sides retain their brim.
+        CHECK(count_in(pts, 94.5, 99.8, 101., 119.) > 0);
+        CHECK(count_in(pts, 101., 118., 94.5, 99.8) > 0);
+        CHECK(count_in(pts, 101., 118., 120.2, 125.5) > 0);
+    }
+
+    SECTION("Full brim blocker removes the entire brim") {
+        Model model = make_base_model();
+        ModelObject *object = model.objects.front();
+        ModelVolume *blocker = object->add_volume(make_cube(40., 40., 10.), ModelVolumeType::BRIM_BLOCKER, false);
+        blocker->set_offset(Vec3d(-10., -10., 0.));
+
+        Print print;
+        print.apply(model, config);
+        print.process();
+
+        CHECK(brim_loop_count(print) == 0);
+    }
+
+    SECTION("Brim blocker floating above the first layer does not block brim") {
+        Model model = make_base_model();
+        ModelObject *object = model.objects.front();
+        ModelVolume *blocker = object->add_volume(make_cube(40., 40., 10.), ModelVolumeType::BRIM_BLOCKER, false);
+        blocker->set_offset(Vec3d(-10., -10., 2.0));
+
+        Print print;
+        print.apply(model, config);
+        print.process();
+
+        const Points pts = collect_brim_points(print);
+        CHECK(count_in(pts, 120.2, 125.5, 101., 119.) > 0);
+    }
+
+    SECTION("Brim blocker suppresses inner brim inside a hole while preserving outer brim") {
+        DynamicPrintConfig inner_outer_cfg = config;
+        inner_outer_cfg.set_deserialize_strict({
+            { "brim_type",  "outer_and_inner" },
+            { "brim_width", 4 },
+        });
+
+        auto make_frame_model = [](bool with_blocker) {
+            Model model;
+            ModelObject *object = model.add_object();
+            object->add_volume(make_cube(30., 30., 10.), ModelVolumeType::MODEL_PART, false);
+            ModelVolume *hole = object->add_volume(make_cube(16., 16., 10.), ModelVolumeType::NEGATIVE_VOLUME, false);
+            hole->set_offset(Vec3d(7., 7., 0.));
+            if (with_blocker) {
+                ModelVolume *blocker = object->add_volume(make_cube(16., 16., 10.), ModelVolumeType::BRIM_BLOCKER, false);
+                blocker->set_offset(Vec3d(7., 7., 0.));
+            }
+            object->add_instance()->set_offset(Vec3d(100., 100., 0.));
+            return model;
+        };
+
+        Print print_unblocked;
+        Model model_unblocked = make_frame_model(false);
+        print_unblocked.apply(model_unblocked, inner_outer_cfg);
+        print_unblocked.process();
+        REQUIRE(brim_enters_first_layer_hole(print_unblocked));
+
+        Print print_blocked;
+        Model model_blocked = make_frame_model(true);
+        print_blocked.apply(model_blocked, inner_outer_cfg);
+        print_blocked.process();
+        CHECK_FALSE(brim_enters_first_layer_hole(print_blocked));
+        CHECK(brim_loop_count(print_blocked) > 0);
+    }
+
+    SECTION("Adding and removing a brim blocker invalidates and updates the brim cleanly") {
+        Model model = make_base_model();
+        ModelObject *object = model.objects.front();
+        Print print;
+        print.apply(model, config);
+        print.process();
+        REQUIRE(count_in(collect_brim_points(print), 120.2, 125.5, 101., 119.) > 0);
+
+        // Add brim blocker on +X side and re-apply incrementally.
+        ModelVolume *blocker = object->add_volume(make_cube(10., 32., 10.), ModelVolumeType::BRIM_BLOCKER, false);
+        blocker->set_offset(Vec3d(19., -6., 0.));
+        print.apply(model, config);
+        print.process();
+        CHECK(count_in(collect_brim_points(print), 120.2, 125.5, 101., 119.) == 0);
+        CHECK(count_in(collect_brim_points(print), 94.5, 99.8, 101., 119.) > 0);
+
+        // Remove brim blocker and re-apply incrementally.
+        object->delete_volume(object->volumes.size() - 1);
+        print.apply(model, config);
+        print.process();
+        CHECK(count_in(collect_brim_points(print), 120.2, 125.5, 101., 119.) > 0);
+    }
+}
