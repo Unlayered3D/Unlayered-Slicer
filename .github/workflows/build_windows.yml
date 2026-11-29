@@ -1,0 +1,43 @@
+name: Build Windows x64
+
+on:
+  push:
+  workflow_dispatch:
+    inputs:
+      build-deps-only:
+        description: 'Only build and cache dependencies'
+        type: boolean
+        default: false
+      run-unit-tests:
+        description: 'Run unit tests after building'
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+  actions: write
+
+concurrency:
+  group: build-windows-${{ github.ref }}
+  # Don't cancel an in-progress push build so the deps and ccache caches get saved.
+  cancel-in-progress: false
+
+jobs:
+  build_windows:
+    name: Build Windows x64
+    uses: ./.github/workflows/build_check_cache.yml
+    with:
+      os: windows-latest
+      arch: x64
+      compiler: clang
+      build-deps-only: ${{ inputs.build-deps-only || false }}
+    secrets: inherit
+
+  unit_tests_windows_x64:
+    name: Windows x64 Unit Tests
+    needs: build_windows
+    if: ${{ !cancelled() && success() && !inputs.build-deps-only && (github.event_name != 'workflow_dispatch' || inputs.run-unit-tests) }}
+    uses: ./.github/workflows/unit_tests.yml
+    with:
+      os: windows-latest
+      artifact: ${{ github.sha }}-tests-windows-x64
