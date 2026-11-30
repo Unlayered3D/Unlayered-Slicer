@@ -5553,10 +5553,25 @@ void PrintObject::update_slicing_parameters()
         // UNLAYERED_MOD -- the object is sliced in its rotated frame, so its printable height is the
         // height of the ROTATED bounding box. Same matrix the slicer uses (layer_rotation_trafo()).
         const Transform3d tempTrafo = layer_rotation_trafo(this->print()->config(), this->config()); // BELT_MOD: belt tilt included
-        object_max_z = (float) this->model_object()->mesh().transformed_bounding_box(tempTrafo).size().z();
-        // BELT_MOD -- the frame is raised by the belt schedule offset, so the schedule must reach that
-        // much further; the leading layers below the object's own material are empty and skipped.
-        object_max_z += (float) m_belt_schedule_offset;
+        const Vec3d shrinkage_compensation = this->print()->shrinkage_compensation();
+        if (this->print()->config().belt_printer.value) {
+            // BELT_MOD: m_trafo already carries XYZ shrinkage compensation, which is applied before
+            // the belt tilt rotation. Measure the compensated rotated height (plus belt schedule
+            // offset, which is already in slice-frame mm) and divide out shrinkage_compensation.z()
+            // because create_from_config() multiplies object_max_z by it.
+            BoundingBoxf3 bb;
+            const Transform3d trafo = tempTrafo * m_trafo;
+            for (const ModelVolume *v : this->model_object()->volumes)
+                if (v->is_model_part())
+                    bb.merge(v->mesh().transformed_bounding_box(trafo * v->get_matrix()));
+            const double compensated_height = (bb.defined ? bb.size().z() : 0.) + m_belt_schedule_offset;
+            object_max_z = float(compensated_height / shrinkage_compensation.z());
+        } else {
+            object_max_z = (float) this->model_object()->mesh().transformed_bounding_box(tempTrafo).size().z();
+            // BELT_MOD -- the frame is raised by the belt schedule offset, so the schedule must reach that
+            // much further; the leading layers below the object's own material are empty and skipped.
+            object_max_z += (float) m_belt_schedule_offset;
+        }
         // UNLAYERED_MOD -- a plain object lifted off the bed keeps its lift in the slice frame
         // (update_slice_frame()), so the layers must reach from the bed to its top, not only its height.
         if (! this->print()->config().belt_printer.value && tempTrafo.linear().isIdentity(1e-12)) {

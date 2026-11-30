@@ -896,6 +896,7 @@ TEST_CASE("A delete that fails to reach the gateway keeps its .info for a later 
 
 TEST_CASE_METHOD(HealthCheckFixture, "A session with no saved sync state pulls without a cursor", "[OrcaCloudServiceAgent]")
 {
+    SKIP_WITHOUT_CLOUD_TRANSPORT();
     // Nothing has been pulled yet, so there is no cursor to resume from.
     CHECK(agent->get_sync_state().last_sync_timestamp == 0);
 
@@ -910,6 +911,7 @@ TEST_CASE_METHOD(HealthCheckFixture, "A session with no saved sync state pulls w
 
 TEST_CASE_METHOD(HealthCheckFixture, "A pull answered 304 keeps the sync state it had", "[OrcaCloudServiceAgent]")
 {
+    SKIP_WITHOUT_CLOUD_TRANSPORT();
     sign_in("user-a");
     server.set_reply("304 Not Modified", "");
     REQUIRE(agent->get_setting_list2("", nullptr, nullptr, nullptr) == BAMBU_NETWORK_SUCCESS);

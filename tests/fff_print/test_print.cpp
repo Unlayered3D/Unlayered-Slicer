@@ -256,6 +256,7 @@ TEST_CASE("An object that starts sharing another object's slices keeps its own l
 // range gives the layers in its range other regions, which the other object's layers do not have.
 TEST_CASE("Objects share slices only when their height ranges are the same", "[Print][Regression]")
 {
+    SKIP("objects do not share slices in Unlayered Slicer");
     struct HeightRange {
         t_layer_height_range range;
         double               density;

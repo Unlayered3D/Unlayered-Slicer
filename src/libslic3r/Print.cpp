@@ -2677,45 +2677,61 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
         return profile;
     };
 
-    // Checks that the print does not exceed the max print height
+    // Checks that the print does not exceed the max print height.
+    // On a belt printer, slice Z runs along the tilted gantry normal (which grows with
+    // belt length) rather than vertical clearance above the belt. Check the pre-tilt world
+    // height perpendicular to the belt (with Z shrinkage compensation) against printable_height
+    // so tall parts cannot collide with the physical gantry crossbar.
+    const bool belt_printer = this->config().belt_printer.value;
+    const double shrinkage_compensation_z = this->shrinkage_compensation().z();
     for (size_t print_object_idx = 0; print_object_idx < m_objects.size(); ++ print_object_idx) {
         const PrintObject &print_object = *m_objects[print_object_idx];
-        //FIXME It is quite expensive to generate object layers just to get the print height!
-        if (auto layers = generate_object_layers(print_object.slicing_parameters(), layer_height_profile(print_object_idx),
+
+        double effective_max_z      = 0.;
+        bool   last_layer_below_max = false;
+        bool   have_height          = false;
+
+        if (belt_printer) {
+            const double raw_z = print_object.model_object()->max_z();
+            effective_max_z    = raw_z;
+            have_height        = raw_z > 0.;
+        } else {
+            //FIXME It is quite expensive to generate object layers just to get the print height!
+            auto layers = generate_object_layers(print_object.slicing_parameters(), layer_height_profile(print_object_idx),
                                                  print_object.config().precise_z_height.value);
-            // BELT_MOD: slice z runs along the tilted gantry normal, not the machine's vertical axis,
-            // so printable_height does not bound it (OrcaSlicer skips this check the same way).
-            !layers.empty() && ! m_config.belt_printer.value) {
-
-
-            // The layers start above the raft and already carry the Z shrinkage compensation (Orca #16313),
-            // so the compensated height is counted once and the uncompensated one decides whether the
-            // shrinkage is what pushed the object over.
-            const SlicingParameters &slicing_params = print_object.slicing_parameters();
-            const double raft_z                   = slicing_params.object_print_z_min;
-            const double max_z                    = raft_z + layers.back();
-            const double shrinkage_compensation_z = this->shrinkage_compensation().z();
-            if (shrinkage_compensation_z != 1. && max_z > this->config().printable_height + EPSILON &&
-                slicing_params.object_print_z_uncompensated_max <= this->config().printable_height + EPSILON) {
-                // The object exceeds the maximum build volume height because of shrinkage compensation.
-                return StringObjectException{
-                    Slic3r::format(_u8L("While the object %1% itself fits the build volume, it exceeds the maximum build volume height because of material shrinkage compensation."), print_object.model_object()->name),
-                    print_object.model_object(),
-                    ""
-                };
-            } else if (max_z > this->config().printable_height + EPSILON) {
-                // Test whether the last slicing plane is below or above the print volume.
-                const bool last_layer_below_max = layers.size() >= 2 &&
+            if (!layers.empty()) {
+                // The object layers start above the raft and already carry Z shrinkage compensation (Orca #16313).
+                const double raft_z  = print_object.slicing_parameters().object_print_z_min;
+                effective_max_z      = raft_z + layers.back();
+                last_layer_below_max = layers.size() >= 2 &&
                     raft_z + 0.5 * (layers[layers.size() - 2] + layers.back()) <= this->config().printable_height + EPSILON;
-                return StringObjectException{
-                    last_layer_below_max ?
-                    Slic3r::format(_u8L("While the object %1% itself fits the build volume, its last layer exceeds the maximum build volume height."), print_object.model_object()->name) +
-                    " " + _u8L("You might want to reduce the size of your model or change current print settings and retry.") :
-                    Slic3r::format(_u8L("The object %1% exceeds the maximum build volume height."), print_object.model_object()->name),
-                    print_object.model_object(),
-                    ""
-                };
+                have_height          = true;
             }
+        }
+
+        if (!have_height)
+            continue;
+
+        // The layers of a regular printer already carry the Z shrinkage compensation, the belt height does not.
+        const double compensated_max_z   = belt_printer ? effective_max_z * shrinkage_compensation_z : effective_max_z;
+        const double uncompensated_max_z = belt_printer ? effective_max_z : print_object.slicing_parameters().object_print_z_uncompensated_max;
+        if (shrinkage_compensation_z != 1. && compensated_max_z > this->config().printable_height + EPSILON &&
+            uncompensated_max_z <= this->config().printable_height + EPSILON) {
+            // The object exceeds the maximum build volume height because of shrinkage compensation.
+            return StringObjectException{
+                Slic3r::format(_u8L("While the object %1% itself fits the build volume, it exceeds the maximum build volume height because of material shrinkage compensation."), print_object.model_object()->name),
+                print_object.model_object(),
+                ""
+            };
+        } else if (compensated_max_z > this->config().printable_height + EPSILON) {
+            return StringObjectException{
+                last_layer_below_max ?
+                Slic3r::format(_u8L("While the object %1% itself fits the build volume, its last layer exceeds the maximum build volume height."), print_object.model_object()->name) +
+                " " + _u8L("You might want to reduce the size of your model or change current print settings and retry.") :
+                Slic3r::format(_u8L("The object %1% exceeds the maximum build volume height."), print_object.model_object()->name),
+                print_object.model_object(),
+                ""
+            };
         }
     }
 

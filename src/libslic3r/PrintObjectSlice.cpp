@@ -1102,7 +1102,17 @@ void PrintObject::update_slice_frame()
         // UNLAYERED_MOD -- this instance's own extent (see the pivot above): bounding_box_exact()
         // and mesh() cover every instance of the object.
         Eigen::Vector3d box_min, new_box_min;
-        if (several_copies && ! this->instances().empty()) {
+        if (m_print->config().belt_printer.value) {
+            // BELT_MOD: m_trafo already carries XYZ shrinkage compensation; measure the rotated
+            // minimum from the compensated mesh so slice z=0 lands on its true bottom.
+            box_min = this->model_object()->bounding_box_exact().min;
+            BoundingBoxf3 bb;
+            const Transform3d trafo = tempTrafo * m_trafo;
+            for (const ModelVolume *v : this->model_object()->volumes)
+                if (v->is_model_part())
+                    bb.merge(v->mesh().transformed_bounding_box(trafo * v->get_matrix()));
+            new_box_min = bb.defined ? bb.min : Eigen::Vector3d::Zero();
+        } else if (several_copies && ! this->instances().empty()) {
             box_min     = this->model_object()->instance_bounding_box(*this->instances().front().model_instance).min;
             // R * m_trafo rotates about the instance's own origin: identical to rotating the placed
             // mesh about `center`, without touching the other instances.
