@@ -1349,7 +1349,7 @@ void GCodeProcessor::run_post_process()
                         char buf[128];
                         sprintf(buf, "; estimated first layer printing time (%s mode) = %s\n",
                                 (mode == PrintEstimatedStatistics::ETimeMode::Normal) ? "normal" : "silent",
-                                get_time_dhms(machine.prepare_time).c_str());
+                                get_time_dhms(machine.first_layer_time).c_str());
                         export_line.append_line(buf);
                         processed = true;
                     }
@@ -2874,7 +2874,7 @@ void GCodeProcessor::register_commands()
         {"G3", [this](const GCodeReader::GCodeLine& line) { process_G2_G3(line, false); }}, // Move
         {"G4", [this](const GCodeReader::GCodeLine& line) { process_G4(line); }}, // Delay
 
-        {"G10", [this](const GCodeReader::GCodeLine& line) { process_G10(line); }}, // Retract
+        {"G10", [this](const GCodeReader::GCodeLine& line) { process_G10(line); }}, // Retract, or set tool temperature on RepRapFirmware
         {"G11", [this](const GCodeReader::GCodeLine& line) { process_G11(line); }}, // Unretract
 
         {"G20", [this](const GCodeReader::GCodeLine& line) { process_G20(line); }}, // Set Units to Inches
@@ -3822,6 +3822,7 @@ void GCodeProcessor::reset()
     m_travel_dist = 0.0f;
     m_fan_speed = 0.0f;
     m_z_offset = 0.0f;
+    m_pressure_advance = 0.0f;
 
     m_extrusion_role = erNone;
 
@@ -5578,6 +5579,13 @@ void GCodeProcessor::process_G1(const std::array<std::optional<double>, 4>& axes
         if (!is_extrusion_only_move(delta_pos))
             curr.enter_direction = curr.enter_direction / norm;
         curr.exit_direction = curr.enter_direction;
+        // Orca: a smooth arc meets the moves around it along its tangents, not along its end chords.
+        if (m_smooth_arc) {
+            if (m_smooth_arc->first_chord)
+                curr.enter_direction = m_smooth_arc->start_tangent;
+            if (m_smooth_arc->last_chord)
+                curr.exit_direction = m_smooth_arc->end_tangent;
+        }
         curr.jd_unit_vec = Vec4f(static_cast<float>(delta_pos[X]),
                                  static_cast<float>(delta_pos[Y]),
                                  static_cast<float>(delta_pos[Z]),
@@ -5600,7 +5608,11 @@ void GCodeProcessor::process_G1(const std::array<std::optional<double>, 4>& axes
 
         //BBS: limite the cruise according to centripetal acceleration
         //Only need to handle when both prev and curr segment has movement in x-y plane
-        if (m_flavor != gcfKlipper && (prev.exit_direction(0) != 0.0f || prev.exit_direction(1) != 0.0f) &&
+        // Orca: a smooth arc takes its own radius. The estimate below would read the turn from the previous
+        // move into the arc's first chord as its curvature.
+        if (m_smooth_arc)
+            curr.feedrate = std::min(curr.feedrate, std::sqrt(get_acceleration(static_cast<PrintEstimatedStatistics::ETimeMode>(i)) * m_smooth_arc->radius));
+        else if (m_flavor != gcfKlipper && (prev.exit_direction(0) != 0.0f || prev.exit_direction(1) != 0.0f) &&
             (curr.enter_direction(0) != 0.0f || curr.enter_direction(1) != 0.0f)) {
             Vec3f v1 = prev.exit_direction;
             v1(2, 0) = 0.0f;
@@ -5721,7 +5733,10 @@ void GCodeProcessor::process_G1(const std::array<std::optional<double>, 4>& axes
 
         // calculates block entry feedrate
         float vmax_junction = use_junction_deviation ? vmax_junction_jd : curr.safe_feedrate;
-        if (!use_junction_deviation && has_prev_move) {
+        // Orca: the chords of a smooth arc do not meet at jerk limited corners.
+        if (!use_junction_deviation && has_prev_move && m_smooth_arc && !m_smooth_arc->first_chord)
+            vmax_junction = std::min(prev.feedrate, block.feedrate_profile.cruise);
+        else if (!use_junction_deviation && has_prev_move) {
             bool prev_speed_larger = prev.feedrate > block.feedrate_profile.cruise;
             float smaller_speed_factor = prev_speed_larger ? (block.feedrate_profile.cruise / prev.feedrate) : (prev.feedrate / block.feedrate_profile.cruise);
             // Pick the smaller of the nominal speeds. Higher speed shall not be achieved at the junction during coasting.
@@ -6361,6 +6376,14 @@ void GCodeProcessor::process_G2_G3(const GCodeReader::GCodeLine& line, bool cloc
         return ret;
     };
 
+    // Orca: see m_smooth_arc. Other firmware splits an arc into segments it plans like any other moves.
+    if (s_IsBBLPrinter && m_flavor != gcfKlipper) {
+        const auto tangent = [clockwise](const Vec3d& radial) {
+            return Vec3f(clockwise ? Vec3f(radial.y(), -radial.x(), 0.0f) : Vec3f(-radial.y(), radial.x(), 0.0f)).normalized();
+        };
+        m_smooth_arc = SmoothArc{ float(arc.start_radius()), tangent(rel_arc_start), tangent(rel_arc_end), true, false };
+    }
+
     auto internal_only_g1_line = [this](const AxisCoords& target, bool has_z, const std::optional<float>& feedrate,
         const std::optional<float>& extrusion, const std::optional<unsigned int>& remaining_internal_g1_lines = std::nullopt) {
           std::array<std::optional<double>, 4> g1_axes = { target[X], target[Y], std::nullopt, std::nullopt };
@@ -6371,7 +6394,11 @@ void GCodeProcessor::process_G2_G3(const GCodeReader::GCodeLine& line, bool cloc
               g1_axes[E] = target[E];
           if (feedrate.has_value())
               g1_feedrate = (double)*feedrate / MMMIN_TO_MMSEC;
+          if (m_smooth_arc)
+              m_smooth_arc->last_chord = !remaining_internal_g1_lines.has_value();
           process_G1(g1_axes, g1_feedrate, G1DiscretizationOrigin::G2G3, remaining_internal_g1_lines);
+          if (m_smooth_arc)
+              m_smooth_arc->first_chord = false;
     };
 
     if (m_flavor == gcfMarlinFirmware) {
@@ -6509,6 +6536,8 @@ void GCodeProcessor::process_G2_G3(const GCodeReader::GCodeLine& line, bool cloc
         internal_only_g1_line(adjust_target(end_position, prev_target), arc.delta_z() != 0.0, (segments == 1) ? feedrate : std::nullopt, extrusion);
     }
 
+    m_smooth_arc.reset();
+
     // Internal linearized arc segments inherit the arc's starting certainty.
     // Only the original absolute command may establish a newly known endpoint.
     update_position_known_from_move(line);
@@ -6539,6 +6568,20 @@ void GCodeProcessor::process_G29(const GCodeReader::GCodeLine& line)
 
 void GCodeProcessor::process_G10(const GCodeReader::GCodeLine& line)
 {
+    // Orca: RepRapFirmware's G10 with parameters sets tool temperatures, offsets or workplaces, only a bare G10 retracts
+    if (m_flavor == gcfRepRapFirmware &&
+        (line.has('P') || line.has('R') || line.has('S') || line.has('L') || line.has_x() || line.has_y() || line.has_z())) {
+        float new_temp;
+        if (line.has_value('S', new_temp)) {
+            float tool;
+            const int filament_id = line.has_value('P', tool) ? static_cast<int>(tool) : get_filament_id();
+            // Orca: RRF turns a heater off with a negative temperature
+            if (filament_id >= 0 && filament_id < static_cast<int>(m_extruder_temps.size()))
+                m_extruder_temps[filament_id] = std::max(new_temp, 0.f);
+        }
+        return;
+    }
+
     // Emulate G1 retract, decrement G1 count as it's will be incremented in process_G1, but it's fake G1
     GCodeReader::GCodeLine g10;
     g10.set(Axis::E, -this->m_parser.config().retraction_length.get_at(m_extruder_id));

@@ -7,8 +7,8 @@
     },
     "orca": {
       "repo": "OrcaSlicer/OrcaSlicer",
-      "last_merged_tag": null,
-      "last_merged_sha": null
+      "last_merged_tag": "v2.5.3",
+      "last_merged_sha": "40c05129f566f3aef354ef4f9a6b3761fc678365"
     }
   }
 }
