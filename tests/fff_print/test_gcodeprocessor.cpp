@@ -555,9 +555,15 @@ TEST_CASE("Each cube's raft is its support, centered below it", "[GCodeProcessor
 {
     DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
     config.set_deserialize_strict({ { "skirt_loops", 0 }, { "brim_type", "no_brim" }, { "raft_layers", 3 } });
+    // Separate the cubes so their expanded rafts do not intrude under the neighboring cube
+    // (SupportNeighbourClip trims overlapping rafts when cubes are placed touching at 0 mm).
+    TriangleMesh cube_a = Test::cube(20);
+    TriangleMesh cube_b = Test::cube(20);
+    cube_a.translate(50.f, 90.f, 0.f);
+    cube_b.translate(120.f, 90.f, 0.f);
     Print print;
     Model model;
-    Test::init_print({ Test::cube(20), Test::cube(20) }, print, model, config);
+    Test::init_print({ std::move(cube_a), std::move(cube_b) }, print, model, config, nullptr, false);
     GCodeProcessorResult result;
     Test::gcode(print, &result);
 

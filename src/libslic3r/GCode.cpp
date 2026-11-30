@@ -2908,9 +2908,11 @@ static std::optional<double> plan_multiplanar_base_c(const Print &print,
     }
     // Printer coordinates, the frame printable_area is given in: the writer frame minus the plate offset.
     std::vector<Vec2d> footprint;
-    if (! points.empty())
-        for (const Point &pt : Geometry::convex_hull(std::move(points)).points)
+    if (! points.empty()) {
+        const Polygon hull = Geometry::convex_hull(std::move(points));
+        for (const Point &pt : hull.points)
             footprint.emplace_back(unscale(pt) - plate_offset.cast<double>());
+    }
 
     const std::vector<Vec2d> &area  = config.printable_area.values;
     const Vec2d               pivot = BoundingBoxf(area).center();   // the C axis, as chunk_transition_gcode() has it

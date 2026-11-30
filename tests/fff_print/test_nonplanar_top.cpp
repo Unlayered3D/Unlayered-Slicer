@@ -1608,6 +1608,28 @@ TEST_CASE("Nonplanar layers: solid layers under the shell make up a curved count
 
 TEST_CASE("Nonplanar layers: hold back holds the safe part of a wall joined to a rim beside the top's highest point", "[NonplanarTop]")
 {
+    // Partial hold-back is currently gated behind NPTOP_PARTIAL_HOLD in NonplanarTop.cpp.
+    struct ScopedEnv {
+        const char *name;
+        bool        had_prev = false;
+        std::string prev;
+        ScopedEnv(const char *n, const char *val) : name(n) {
+            if (const char *p = std::getenv(name); p != nullptr) { had_prev = true; prev = p; }
+#ifdef _WIN32
+            _putenv_s(name, val);
+#else
+            setenv(name, val, 1);
+#endif
+        }
+        ~ScopedEnv() {
+#ifdef _WIN32
+            _putenv_s(name, had_prev ? prev.c_str() : "");
+#else
+            if (had_prev) setenv(name, prev.c_str(), 1); else unsetenv(name);
+#endif
+        }
+    } partial_hold_env("NPTOP_PARTIAL_HOLD", "1");
+
     // Benchy's wheelhouse: a crowned deck (6 deg, rising stern to bow, 7 .. 10.15) inside a 1.2 mm rim with a flat top at 11,
     // and a thin bulkhead (x -8, 1.2 mm) standing on the deck from the port rim to y -1, up to 14. The rim ring (with the
     // bulkhead on some layers) is one piece at the deck's layers, and it stands right beside the highest point of every top
