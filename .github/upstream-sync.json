@@ -1,0 +1,14 @@
+{
+  "upstreams": {
+    "unlayered": {
+      "repo": "Unlayered3D/Unlayered-Slicer",
+      "last_merged_tag": "v0.1.10",
+      "last_merged_sha": "0eb63cfa46c84bd01143cb78c9557384b6a6dff7"
+    },
+    "orca": {
+      "repo": "OrcaSlicer/OrcaSlicer",
+      "last_merged_tag": null,
+      "last_merged_sha": null
+    }
+  }
+}

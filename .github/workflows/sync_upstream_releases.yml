@@ -1,0 +1,115 @@
+name: Sync Upstream Releases
+
+# Checks Unlayered3D/Unlayered-Slicer and OrcaSlicer/OrcaSlicer for new stable releases
+# newer than the current baseline (version.inc + .github/upstream-sync.json), attempts a
+# --no-ff merge into sync/<upstream>-<tag>, and opens either a Pull Request (on clean merge)
+# or a conflict Issue with local resolution commands.
+#
+# GitHub Actions cannot natively subscribe to webhooks on external repos you do not own,
+# so this workflow combines:
+#   - a lightweight 6-hour schedule (API-only check unless a new release exists),
+#   - repository_dispatch (type: upstream-release) for instant external triggers (e.g. RSS poller),
+#   - workflow_dispatch for manual runs or explicit tag overrides.
+#
+# Optional secret UPSTREAM_SYNC_TOKEN: if set (fine-grained PAT with contents/PR/issues write),
+# PRs opened by this workflow automatically trigger pull_request CI workflows such as Build Windows x64.
+on:
+  schedule:
+    - cron: '0 */6 * * *'
+  repository_dispatch:
+    types: [upstream-release]
+  workflow_dispatch:
+    inputs:
+      upstream:
+        description: 'Which upstream to check'
+        type: choice
+        default: all
+        options:
+          - all
+          - unlayered
+          - orca
+      tag:
+        description: 'Optional explicit tag to merge (requires upstream to be unlayered or orca)'
+        type: string
+        default: ''
+      dry_run:
+        description: 'Test the merge without pushing branches or opening PRs/issues'
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+
+concurrency:
+  group: sync-upstream-releases
+  cancel-in-progress: false
+
+jobs:
+  check:
+    name: Check upstream releases
+    runs-on: ubuntu-24.04
+    outputs:
+      has_updates: ${{ steps.check.outputs.has_updates }}
+      plan: ${{ steps.check.outputs.plan }}
+    steps:
+      - name: Sparse checkout sync metadata
+        uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 1
+          lfs: 'false'
+          sparse-checkout: |
+            version.inc
+            .github/upstream-sync.json
+            scripts/ci_sync_upstream_releases.py
+          sparse-checkout-cone-mode: false
+
+      - name: Check for new stable upstream releases
+        id: check
+        env:
+          GH_TOKEN: ${{ secrets.UPSTREAM_SYNC_TOKEN || github.token }}
+          UPSTREAM: ${{ inputs.upstream || github.event.client_payload.upstream || 'all' }}
+          EXPLICIT_TAG: ${{ inputs.tag || github.event.client_payload.tag || '' }}
+          FORCE_CHECK: ${{ github.event_name == 'workflow_dispatch' && '1' || '' }}
+        run: |
+          args=(check --upstream "$UPSTREAM" --target-repo "$GITHUB_REPOSITORY" --base-sha "$GITHUB_SHA")
+          if [ -n "$EXPLICIT_TAG" ]; then
+            args+=(--tag "$EXPLICIT_TAG")
+          fi
+          if [ -n "$FORCE_CHECK" ]; then
+            args+=(--force)
+          fi
+          python3 scripts/ci_sync_upstream_releases.py "${args[@]}"
+
+  sync:
+    name: Merge upstream releases
+    needs: check
+    if: ${{ needs.check.outputs.has_updates == 'true' }}
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository with full history
+        uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 0
+          lfs: 'false'
+          token: ${{ secrets.UPSTREAM_SYNC_TOKEN || github.token }}
+
+      - name: Configure git identity
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+      - name: Attempt upstream merge(s)
+        env:
+          GH_TOKEN: ${{ secrets.UPSTREAM_SYNC_TOKEN || github.token }}
+          SYNC_PLAN: ${{ needs.check.outputs.plan }}
+          DRY_RUN: ${{ inputs.dry_run && '1' || '' }}
+        run: |
+          args=(sync --plan "$SYNC_PLAN" --base-branch main --target-repo "$GITHUB_REPOSITORY")
+          if [ -n "$DRY_RUN" ]; then
+            args+=(--dry-run)
+          fi
+          python3 scripts/ci_sync_upstream_releases.py "${args[@]}"

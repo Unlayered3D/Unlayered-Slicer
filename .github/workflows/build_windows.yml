@@ -2,6 +2,8 @@ name: Build Windows x64
 
 on:
   push:
+  pull_request:
+    branches: [main]
   workflow_dispatch:
     inputs:
       build-deps-only:
@@ -18,9 +20,9 @@ permissions:
   actions: write
 
 concurrency:
-  group: build-windows-${{ github.ref }}
+  group: build-windows-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.ref }}
   # Don't cancel an in-progress push build so the deps and ccache caches get saved.
-  cancel-in-progress: false
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   build_windows:
