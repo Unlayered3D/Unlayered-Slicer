@@ -4185,14 +4185,15 @@
           },
           "type": {
             "default": "modifier",
-            "description": "What the new volume is: a solid part, a negative part (subtracted), a settings modifier, a support blocker/enforcer, or an infill mesh.",
+            "description": "What the new volume is: a solid part, a negative part (subtracted), a settings modifier, a support blocker/enforcer, an infill mesh, or a brim blocker.",
             "enum": [
               "part",
               "negative",
               "modifier",
               "blocker",
               "enforcer",
-              "infillMesh"
+              "infillMesh",
+              "brimBlocker"
             ],
             "type": "string"
           },
@@ -4207,7 +4208,7 @@
       },
       "risk": "mutate",
       "since": "0.2.0",
-      "summary": "Add a part, negative part, modifier, support blocker/enforcer or infill mesh to an object: a primitive shape (cube, cylinder, sphere, cone, disc, torus) or a model file from a URL, with size, position and rotation.",
+      "summary": "Add a part, negative part, modifier, support blocker/enforcer, infill mesh or brim blocker to an object: a primitive shape (cube, cylinder, sphere, cone, disc, torus) or a model file from a URL, with size, position and rotation.",
       "target": {
         "kind": "object",
         "required": true
@@ -4277,7 +4278,8 @@
               "modifier",
               "blocker",
               "enforcer",
-              "infillMesh"
+              "infillMesh",
+              "brimBlocker"
             ],
             "type": "string"
           }
@@ -4289,7 +4291,7 @@
       },
       "risk": "mutate",
       "since": "0.2.0",
-      "summary": "Change what parts are: solid part, negative part, modifier, support blocker, support enforcer or infill mesh.",
+      "summary": "Change what parts are: solid part, negative part, modifier, support blocker, support enforcer, infill mesh or brim blocker.",
       "target": {
         "kind": "volumes",
         "required": true
@@ -16016,6 +16018,6 @@
       ]
     }
   ],
-  "catalogVersion": "957723cf10969b9a",
+  "catalogVersion": "523d6c1773913731",
   "total": 208
 }

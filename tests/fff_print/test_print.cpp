@@ -3396,6 +3396,7 @@ TEST_CASE("filament_allow_zero_bed_temp suppresses zero bed temperature validati
     auto make_config = [](bool allow_zero_bed_temp) {
         DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
         config.set_deserialize_strict({
+            { "layer_change_gcode",                 "G92 E0\n" }, // validate() relative-E reset
             { "support_multi_bed_types",            "1" },
             { "curr_bed_type",                      "Textured PEI Plate" },
             { "textured_plate_temp",                "0" },
@@ -3447,6 +3448,7 @@ TEST_CASE("filament_allow_zero_bed_temp suppresses zero bed temperature validati
 
     SECTION("applies per-filament in multi-filament prints") {
         DynamicPrintConfig config = multifilament_config(2, {
+            { "layer_change_gcode",                 "G92 E0\n" }, // validate() relative-E reset
             { "filament_self_index",                "1,2" },
             { "support_multi_bed_types",            "1" },
             { "curr_bed_type",                      "Textured PEI Plate" },

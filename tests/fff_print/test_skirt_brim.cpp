@@ -911,10 +911,10 @@ static int count_tool_switches(const std::string &gcode_str)
 
 TEST_CASE("brim_filament selects the brim extruder without adding an extra toolchange", "[SkirtBrim][MultiFilament]")
 {
-    // Layer 1 has bottom surface in filament 1 and outer/inner walls in filament 2;
-    // layers 2+ are entirely filament 2, so tool ordering prints filament 1 first on layer 1
-    // and switches once to filament 2. Setting brim_filament=2 waits for filament 2's pass
-    // instead of printing the brim during filament 1's pass.
+    // Layer 1 has outer/inner walls in filament 1 and bottom surface in filament 2;
+    // tool ordering starts layer 1 with the outer-wall filament (1) and switches to filament 2
+    // for the bottom surface. With brim_filament=0 the brim prints on the first visit (filament 1);
+    // with brim_filament=2 it waits for filament 2's pass instead of adding an extra toolchange.
     auto make_cfg = [](const char *brim_filament) {
         return multifilament_config(2, {
             { "enable_prime_tower",         "0" },
@@ -926,12 +926,12 @@ TEST_CASE("brim_filament selects the brim extruder without adding an extra toolc
             { "layer_height",               "0.2" },
             { "initial_layer_print_height", "0.2" },
             { "bottom_shell_layers",        "1" },
-            { "outer_wall_filament_id",     "2" },
-            { "inner_wall_filament_id",     "2" },
-            { "sparse_infill_filament_id",  "2" },
-            { "internal_solid_filament_id", "2" },
-            { "top_surface_filament_id",    "2" },
-            { "bottom_surface_filament_id", "1" },
+            { "outer_wall_filament_id",     "1" },
+            { "inner_wall_filament_id",     "1" },
+            { "sparse_infill_filament_id",  "1" },
+            { "internal_solid_filament_id", "1" },
+            { "top_surface_filament_id",    "1" },
+            { "bottom_surface_filament_id", "2" },
         });
     };
 
