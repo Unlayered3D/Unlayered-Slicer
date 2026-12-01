@@ -28,6 +28,9 @@ public:
 	PresetUpdater &operator=(const PresetUpdater &) = delete;
 	~PresetUpdater();
 
+	// Stops the background threads and waits for them. To be called while the app they read from still exists.
+	void stop();
+
 	// Unlayered: sync() is gone. This class no longer performs any network I/O; vendor profiles are
 	// installed from the bundles in resources/profiles by the constructor.
 

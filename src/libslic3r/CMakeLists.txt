@@ -522,6 +522,8 @@ set(lisbslic3r_sources
     SlicingAdaptive.hpp
     Slicing.cpp
     Slicing.hpp
+    SourceDateEpoch.cpp
+    SourceDateEpoch.hpp
     Support/SegmentSupportBounds.cpp
     Support/SegmentSupportBounds.hpp
     Support/SupportDirection.cpp

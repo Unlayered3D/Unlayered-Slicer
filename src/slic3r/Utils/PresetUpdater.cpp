@@ -248,7 +248,7 @@ struct PresetUpdater::priv
 	fs::path rsrc_path;
 	fs::path vendor_path;
 
-	bool cancel;
+	std::atomic<bool> cancel;
 	std::thread thread;
 
 	bool has_waiting_updates { false };
@@ -624,6 +624,11 @@ PresetUpdater::PresetUpdater() :
 // Public
 
 PresetUpdater::~PresetUpdater()
+{
+	this->stop();
+}
+
+void PresetUpdater::stop()
 {
 	if (p && p->thread.joinable()) {
 		// This will stop transfers being done by the thread, if any.

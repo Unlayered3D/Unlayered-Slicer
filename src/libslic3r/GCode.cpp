@@ -47,6 +47,7 @@
 #include "GCode/StartGCodeTemperature.hpp"
 #include "BeltTransform.hpp"
 #include "ShortestPath.hpp"
+#include "SourceDateEpoch.hpp"
 #include "GCode/OrderingStrategies.hpp"
 #include "Print.hpp"
 #include "Utils.hpp"
@@ -62,6 +63,7 @@
 #include <boost/algorithm/string/predicate.hpp>
 #include <boost/filesystem/operations.hpp>
 #include <boost/filesystem/path.hpp>
+#include <cerrno>
 #include <cfloat>
 #include <cmath>
 #include <cstdio>
@@ -69,6 +71,7 @@
 #include <cstdarg>
 #include <cstdlib>
 #include <chrono>
+#include <ctime>
 #include <iomanip>
 #include <cstring>
 #include <exception>
@@ -84,6 +87,7 @@
 #include <stdexcept>
 #include <set>
 #include <optional>
+#include <random>
 #include <stdlib.h>
 #include <string>
 #include <system_error>
@@ -164,26 +168,16 @@ namespace {
 std::optional<Vec2d> emitted_xy_after_gcode(const std::string &gcode, const Vec2d &initial_xy)
 {
     Vec2d position = initial_xy;
-    bool  absolute = true;
     bool  coordinate_frame_known = true;
 
     GCodeReader reader;
-    reader.parse_buffer(gcode, [&position, &absolute, &coordinate_frame_known](GCodeReader &, const GCodeReader::GCodeLine &line) {
-        if (line.cmd_is("G90")) {
-            absolute = true;
-            return;
-        }
-        if (line.cmd_is("G91")) {
-            absolute = false;
-            return;
-        }
-
+    reader.parse_buffer(gcode, [&position, &coordinate_frame_known](GCodeReader &self, const GCodeReader::GCodeLine &line) {
         const bool is_motion = line.cmd_is("G0") || line.cmd_is("G1") || line.cmd_is("G2") || line.cmd_is("G3");
         if (is_motion) {
             if (line.has_x())
-                position.x() = absolute ? line.x() : position.x() + line.x();
+                position.x() = self.relative_xyz() ? position.x() + line.x() : line.x();
             if (line.has_y())
-                position.y() = absolute ? line.y() : position.y() + line.y();
+                position.y() = self.relative_xyz() ? position.y() + line.y() : line.y();
             return;
         }
 
@@ -199,6 +193,12 @@ std::optional<Vec2d> emitted_xy_after_gcode(const std::string &gcode, const Vec2
     });
 
     return coordinate_frame_known ? std::optional<Vec2d>(position) : std::nullopt;
+}
+
+// The lift for a retraction with no travel after it, as before a toolchange: a slope needs a travel, so it lifts straight up.
+LiftType lift_type_in_place(ZHopType z_hop_type)
+{
+    return z_hop_type == ZHopType::zhtAuto || z_hop_type == ZHopType::zhtSpiral ? LiftType::SpiralLift : LiftType::NormalLift;
 }
 
 } // namespace
@@ -1377,10 +1377,8 @@ static std::vector<Vec2d> get_path_of_change_filament(const Print& print)
 
         std::string toolchange_gcode_str;
 
-        ZHopType z_hope_type = ZHopType(gcodegen.config().z_hop_types.get_at(gcodegen.get_filament_config_index((int)gcodegen.writer().filament()->id())));
-        LiftType auto_lift_type = LiftType::NormalLift;
-        if (z_hope_type == ZHopType::zhtAuto || z_hope_type == ZHopType::zhtSpiral || z_hope_type == ZHopType::zhtSlope)
-            auto_lift_type = LiftType::SpiralLift;
+        const LiftType auto_lift_type = lift_type_in_place(
+            ZHopType(gcodegen.config().z_hop_types.get_at(gcodegen.get_filament_config_index((int)gcodegen.writer().filament()->id()))));
 
         // BBS: should be placed before toolchange parsing
         std::string toolchange_retract_str = gcodegen.retract(tcr.is_tool_change && !is_nozzle_change, false, auto_lift_type, true);
@@ -1839,7 +1837,7 @@ static std::vector<Vec2d> get_path_of_change_filament(const Print& print)
             // Prepare a future wipe.
             gcodegen.m_wipe.reset_path();
             for (const Vec2f &wipe_pt : tcr.wipe_path)
-                gcodegen.m_wipe.path.points.emplace_back(wipe_tower_point_to_object_point(gcodegen, transform_wt_pt(wipe_pt)));
+                gcodegen.m_wipe.path.points.emplace_back(wipe_tower_point_to_object_point(gcodegen, transform_wt_pt(wipe_pt) + plate_origin_2d));
             gcode += gcodegen.retract(false, false, auto_lift_type, true);
         }
 
@@ -3316,10 +3314,12 @@ void GCode::do_export(Print* print, const char* path, GCodeProcessorResult* resu
         this->_do_export(*print, file, thumbnail_cb);
         file.flush();
         if (file.is_error()) {
+            const std::string os_error = file.last_error();
             file.close();
             boost::nowide::remove(path_tmp.c_str());
             // TRN %1% is a file path.
-            throw Slic3r::RuntimeError(Slic3r::format(_(L("G-code export to %1% failed.\nIs the disk full?")), path) + "\n");
+            throw Slic3r::RuntimeError(Slic3r::format(_(L("G-code export to %1% failed.\nIs the disk full?")), path) + "\n" +
+                                       (os_error.empty() ? std::string() : os_error + "\n"));
         }
     } catch (std::exception &ex) {
         // Rethrow on any exception. std::runtime_exception and CanceledException are expected to be thrown.
@@ -3946,127 +3946,45 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
     // How many times will be change_layer() called?
     // change_layer() in turn increments the progress bar status.
     m_layer_count = 0;
-    if (print.config().print_sequence == PrintSequence::ByObject) {
-        // Add each of the object's layers separately.
-        for (auto object : print.objects()) {
-            std::vector<coordf_t> zs;
-            zs.reserve(object->layers().size() + object->support_layers().size());
+    // On a belt, every object and support layer is counted, and each brim apron band gets its own
+    // change_layer() call.
+    const bool belt = print.config().belt_printer.value;
+    // Counts the print_z that process_layer() prints. It skips a layer whose tool ordering has no extruder, such as
+    // the tip of a cone too thin for a wall.
+    const auto count_printed_layers = [belt](const auto &objects, const ToolOrdering &tool_ordering) {
+        std::vector<coordf_t> zs;
+        for (const PrintObject *object : objects) {
+            zs.reserve(zs.size() + object->layers().size() + object->support_layers().size());
             for (auto layer : object->layers())
                 zs.push_back(layer->print_z);
             for (auto layer : object->support_layers())
                 zs.push_back(layer->print_z);
             for (const BeltBrimBand &band : object->belt_brim_prologue())   // BELT_MOD: apron layers
                 zs.push_back(band.print_z);
-            std::sort(zs.begin(), zs.end());
-            //BBS: merge numerically very close Z values.
-            auto end_it = std::unique(zs.begin(), zs.end());
-            unsigned int temp_layer_count = (unsigned int)(end_it - zs.begin());
-            for (auto it = zs.begin(); it != end_it - 1; it++) {
-                if (abs(*it - *(it + 1)) < EPSILON)
-                    temp_layer_count--;
-            }
-            m_layer_count += (unsigned int)(object->instances().size() * temp_layer_count);
         }
-    } else if (print.config().print_sequence == PrintSequence::ByGroup) {
-        // Each group prints all its layers before the next group starts.
-        // Count unique Z values per group and sum them.
-        auto groups = build_print_groups(print);
-        for (const auto& group : groups) {
-            std::vector<coordf_t> zs;
-            for (const PrintInstance* inst : group) {
-                const PrintObject* obj = inst->print_object;
-                for (auto layer : obj->layers())
-                    zs.push_back(layer->print_z);
-                for (auto layer : obj->support_layers())
-                    zs.push_back(layer->print_z);
-                for (const BeltBrimBand &band : obj->belt_brim_prologue())   // BELT_MOD: apron layers
-                    zs.push_back(band.print_z);
-            }
-            if (!zs.empty()) {
-                std::sort(zs.begin(), zs.end());
-                auto end_it = std::unique(zs.begin(), zs.end());
-                unsigned int temp_layer_count = (unsigned int)(end_it - zs.begin());
-                for (auto it = zs.begin(); it != end_it - 1; it++) {
-                    if (abs(*it - *(it + 1)) < EPSILON)
-                        temp_layer_count--;
-                }
-                m_layer_count += temp_layer_count;
-            }
+        if (! belt)
+            zs.erase(std::remove_if(zs.begin(), zs.end(), [&tool_ordering](coordf_t z) {
+                         if (tool_ordering.empty())
+                             return true;
+                         // The lookup only asserts that z is in the tool ordering. A layer that is not is counted.
+                         if (z > (tool_ordering.end() - 1)->print_z + EPSILON)
+                             return false;
+                         const LayerTools &layer_tools = tool_ordering.tools_for_layer(z);
+                         return std::abs(layer_tools.print_z - z) < EPSILON && layer_tools.extruders.empty();
+                     }),
+                     zs.end());
+        if (zs.empty())
+            return 0u;
+        std::sort(zs.begin(), zs.end());
+        //BBS: merge numerically very close Z values.
+        auto end_it = std::unique(zs.begin(), zs.end());
+        unsigned int layer_count = (unsigned int)(end_it - zs.begin());
+        for (auto it = zs.begin(); it != end_it - 1; it++) {
+            if (abs(*it - *(it + 1)) < EPSILON)
+                layer_count--;
         }
-    } else {
-        // Print all objects with the same print_z together.
-        std::vector<coordf_t> zs;
-        for (auto object : print.objects()) {
-            zs.reserve(zs.size() + object->layers().size() + object->support_layers().size());
-            for (auto layer : object->layers())
-                zs.push_back(layer->print_z);
-            for (auto layer : object->support_layers())
-                zs.push_back(layer->print_z);
-        }
-        if (!zs.empty())
-        {
-            std::sort(zs.begin(), zs.end());
-            //BBS: merge numerically very close Z values.
-            auto end_it = std::unique(zs.begin(), zs.end());
-            m_layer_count = (unsigned int)(end_it - zs.begin());
-            for (auto it = zs.begin(); it != end_it - 1; it++) {
-                if (abs(*it - *(it + 1)) < EPSILON)
-                    m_layer_count--;
-            }
-        }
-    }
-    // UNLAYERED_MOD: nonplanar layers -- every curved layer is a layer of its own (see np_is_shell).
-    bool np_any_shell = false;
-    if (m_np_enabled)
-        for (const PrintObject *object : print.objects())
-            for (const Layer *layer : object->layers())
-                np_any_shell |= np_curved_layers(*layer) > 0;
-    if (np_any_shell && print.config().print_sequence != PrintSequence::ByGroup) {
-        // The planar layers a shell replaced completely print nothing and are skipped: count only layers with
-        // extrusions (audit: header 23 vs 20 layer tags). A layer with nothing but shells is not a layer of its own
-        // either: its first curved layer prints under its header (see np_shell_only in process_layer).
-        auto has_ext = [](const Layer *l) { return np_layer_has_planar(*l); };
-        auto count = [](std::vector<coordf_t> &zs) {
-            std::sort(zs.begin(), zs.end());
-            unsigned int n = 0;
-            for (size_t i = 0; i < zs.size(); ++ i)
-                if (i == 0 || std::abs(zs[i] - zs[i - 1]) >= EPSILON) ++ n;
-            return n;
-        };
-        if (print.config().print_sequence == PrintSequence::ByObject) {
-            m_layer_count = 0;
-            for (const PrintObject *object : print.objects()) {
-                std::vector<coordf_t> zs;
-                for (const Layer *l : object->layers()) if (has_ext(l)) zs.push_back(l->print_z);
-                for (const SupportLayer *l : object->support_layers()) zs.push_back(l->print_z);
-                for (const BeltBrimBand &band : object->belt_brim_prologue()) zs.push_back(band.print_z);
-                m_layer_count += (unsigned int)(object->instances().size() * count(zs));
-            }
-        } else {
-            std::vector<coordf_t> zs;
-            for (const PrintObject *object : print.objects()) {
-                for (const Layer *l : object->layers()) if (has_ext(l)) zs.push_back(l->print_z);
-                for (const SupportLayer *l : object->support_layers()) zs.push_back(l->print_z);
-            }
-            m_layer_count = count(zs);
-        }
-    }
-    if (m_np_enabled) {
-        std::map<long long, size_t> extra; // print_z -> curved layers printed with it
-        size_t extra_by_object = 0;
-        for (const PrintObject *object : print.objects())
-            for (const Layer *layer : object->layers()) {
-                const size_t n = np_curved_layers(*layer);
-                if (n == 0) continue;
-                size_t &e = extra[std::llround(layer->print_z * 1e5)];
-                e = std::max(e, n);
-                extra_by_object += n * object->instances().size();
-            }
-        if (print.config().print_sequence == PrintSequence::ByObject)
-            m_layer_count += (unsigned int) extra_by_object;
-        else
-            for (const auto &zn : extra) m_layer_count += (unsigned int) zn.second;
-    }
+        return layer_count;
+    };
     print.throw_if_canceled();
 
     m_enable_cooling_markers = true;
@@ -4093,7 +4011,11 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
     m_placeholder_parser_integration.parser = print.placeholder_parser();
     m_placeholder_parser_integration.parser.update_timestamp();
     m_placeholder_parser_integration.parser.update_user_name();
-    m_placeholder_parser_integration.context.rng = std::mt19937(std::chrono::high_resolution_clock::now().time_since_epoch().count());
+    // ORCA_SOURCE_DATE_EPOCH also fixes the numbers random() draws, so that an export can be repeated.
+    if (const std::optional<std::time_t> fixed_time = source_date_epoch())
+        m_placeholder_parser_integration.context.rng = std::mt19937(static_cast<std::mt19937::result_type>(*fixed_time));
+    else
+        m_placeholder_parser_integration.context.rng = std::mt19937(std::chrono::high_resolution_clock::now().time_since_epoch().count());
     // Enable passing global variables between PlaceholderParser invocations.
     m_placeholder_parser_integration.context.global_config = std::make_unique<DynamicConfig>();
     print.update_object_placeholders(m_placeholder_parser_integration.parser.config_writable(), ".gcode");
@@ -4140,6 +4062,8 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
                 tool_ordering = ToolOrdering(*(*print_object_instance_sequential_active)->print_object, initial_extruder_id);
                 tool_ordering.sort_and_build_data(*(*print_object_instance_sequential_active)->print_object,initial_extruder_id);
             }
+            // Each instance prints the object's layers separately.
+            m_layer_count += count_printed_layers(std::vector<const PrintObject *>{(*print_object_instance_sequential_active)->print_object}, tool_ordering);
             float temp_max_additional_fan = tool_ordering.cal_max_additional_fan(print.config());
             if(temp_max_additional_fan > max_additional_fan )
                         max_additional_fan = temp_max_additional_fan;
@@ -4176,6 +4100,8 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
                       group_objects.push_back(inst->print_object); }
             tool_ordering = ToolOrdering(group_objects, initial_extruder_id);
             tool_ordering.sort_and_build_data(group_objects, initial_extruder_id);
+            // Each group prints all its layers before the next group starts.
+            m_layer_count += count_printed_layers(group_objects, tool_ordering);
             float temp_max_additional_fan = tool_ordering.cal_max_additional_fan(print.config());
             if (temp_max_additional_fan > max_additional_fan)
                 max_additional_fan = temp_max_additional_fan;
@@ -4201,6 +4127,8 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
         // If the tool ordering has been pre-calculated by Print class for wipe tower already, reuse it.
         tool_ordering = print.tool_ordering();
         tool_ordering.assign_custom_gcodes(print);
+        // All objects with the same print_z print together.
+        m_layer_count = count_printed_layers(print.objects(), tool_ordering);
         float temp_max_additional_fan = tool_ordering.cal_max_additional_fan(print.config());
         if(temp_max_additional_fan > max_additional_fan )
                         max_additional_fan = temp_max_additional_fan;
@@ -4356,6 +4284,60 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
     this->placeholder_parser().set("first_x_layer_fan_speed", new ConfigOptionFloats(m_config.first_x_layer_fan_speed));
     this->placeholder_parser().set("close_additional_fan_first_x_layers", new ConfigOptionInts(m_config.close_additional_fan_first_x_layers));
     this->placeholder_parser().set("additional_fan_full_speed_layer", new ConfigOptionInts(m_config.additional_fan_full_speed_layer));
+
+    // UNLAYERED_MOD: nonplanar layers -- every curved layer is a layer of its own (see np_is_shell). This replaces
+    // the counts above, so it comes after the tool orderings they need.
+    bool np_any_shell = false;
+    if (m_np_enabled)
+        for (const PrintObject *object : print.objects())
+            for (const Layer *layer : object->layers())
+                np_any_shell |= np_curved_layers(*layer) > 0;
+    if (np_any_shell && print.config().print_sequence != PrintSequence::ByGroup) {
+        // The planar layers a shell replaced completely print nothing and are skipped: count only layers with
+        // extrusions (audit: header 23 vs 20 layer tags). A layer with nothing but shells is not a layer of its own
+        // either: its first curved layer prints under its header (see np_shell_only in process_layer).
+        auto has_ext = [](const Layer *l) { return np_layer_has_planar(*l); };
+        auto count = [](std::vector<coordf_t> &zs) {
+            std::sort(zs.begin(), zs.end());
+            unsigned int n = 0;
+            for (size_t i = 0; i < zs.size(); ++ i)
+                if (i == 0 || std::abs(zs[i] - zs[i - 1]) >= EPSILON) ++ n;
+            return n;
+        };
+        if (print.config().print_sequence == PrintSequence::ByObject) {
+            m_layer_count = 0;
+            for (const PrintObject *object : print.objects()) {
+                std::vector<coordf_t> zs;
+                for (const Layer *l : object->layers()) if (has_ext(l)) zs.push_back(l->print_z);
+                for (const SupportLayer *l : object->support_layers()) zs.push_back(l->print_z);
+                for (const BeltBrimBand &band : object->belt_brim_prologue()) zs.push_back(band.print_z);
+                m_layer_count += (unsigned int)(object->instances().size() * count(zs));
+            }
+        } else {
+            std::vector<coordf_t> zs;
+            for (const PrintObject *object : print.objects()) {
+                for (const Layer *l : object->layers()) if (has_ext(l)) zs.push_back(l->print_z);
+                for (const SupportLayer *l : object->support_layers()) zs.push_back(l->print_z);
+            }
+            m_layer_count = count(zs);
+        }
+    }
+    if (m_np_enabled) {
+        std::map<long long, size_t> extra; // print_z -> curved layers printed with it
+        size_t extra_by_object = 0;
+        for (const PrintObject *object : print.objects())
+            for (const Layer *layer : object->layers()) {
+                const size_t n = np_curved_layers(*layer);
+                if (n == 0) continue;
+                size_t &e = extra[std::llround(layer->print_z * 1e5)];
+                e = std::max(e, n);
+                extra_by_object += n * object->instances().size();
+            }
+        if (print.config().print_sequence == PrintSequence::ByObject)
+            m_layer_count += (unsigned int) extra_by_object;
+        else
+            for (const auto &zn : extra) m_layer_count += (unsigned int) zn.second;
+    }
 
     //Set variable for total layer count so it can be used in custom gcode.
     this->placeholder_parser().set("total_layer_count", m_layer_count);
@@ -7099,7 +7081,6 @@ LayerResult GCode::process_belt_brim_layer(const Print &print, const std::vector
 
     if (! m_config.layer_change_gcode.value.empty())
         gcode += this->process_layer_change_gcode(print, print_z, most_used_extruder, layer_tools.has_wipe_tower && m_wipe_tower);
-    gcode += ";_SET_FAN_SPEED_CHANGING_LAYER\n";
 
     gcode += this->emit_belt_brim_bands(print, layers, single_object_instance_idx);
 
@@ -7605,10 +7586,7 @@ LayerResult GCode::process_layer(
     bool has_wipe_tower             = (layer_tools.has_wipe_tower && m_wipe_tower);
 
 
-    ZHopType z_hope_type = ZHopType(FILAMENT_CONFIG(z_hop_types));
-    LiftType auto_lift_type = LiftType::NormalLift;
-    if (z_hope_type == ZHopType::zhtAuto || z_hope_type == ZHopType::zhtSpiral || z_hope_type == ZHopType::zhtSlope)
-        auto_lift_type = LiftType::SpiralLift;
+    const LiftType auto_lift_type = lift_type_in_place(ZHopType(FILAMENT_CONFIG(z_hop_types)));
 
     // BBS: don't use lazy_raise when enable spiral vase
     gcode += this->change_layer(print_z);  // this will increase m_layer_index
@@ -7626,9 +7604,6 @@ LayerResult GCode::process_layer(
 
     if (!m_config.layer_change_gcode.value.empty())
         gcode += this->process_layer_change_gcode(print, print_z, most_used_extruder, has_wipe_tower);
-
-    //BBS: set layer time fan speed after layer change gcode
-    gcode += ";_SET_FAN_SPEED_CHANGING_LAYER\n";
 
     //Calibration Layer-specific GCode
     switch (print.calib_mode()) {
@@ -9116,7 +9091,6 @@ LayerResult GCode::process_layer(
                 }
                 if (! m_config.layer_change_gcode.value.empty())
                     gcode += this->process_layer_change_gcode(print, tag_z, most_used_extruder, has_wipe_tower);
-                gcode += ";_SET_FAN_SPEED_CHANGING_LAYER\n";
             }
             for (const NpDeferredShell &d : deferred) {
                 if (k >= d.shell->entities.size())
@@ -10157,9 +10131,17 @@ bool GCode::GCodeOutputStream::is_error() const
     return ::ferror(this->f);
 }
 
+std::string GCode::GCodeOutputStream::last_error() const
+{
+    return m_write_errno == 0 ? std::string() : std::string(::strerror(m_write_errno));
+}
+
 void GCode::GCodeOutputStream::flush()
 {
-    ::fflush(this->f);
+    // Cleared first, so a failure that sets no error code does not report an older one.
+    errno = 0;
+    if (::fflush(this->f) != 0 && m_write_errno == 0)
+        m_write_errno = errno;
 }
 
 void GCode::GCodeOutputStream::close()
@@ -10175,7 +10157,10 @@ void GCode::GCodeOutputStream::write(const char *what)
     if (what != nullptr) {
         const char* gcode = what;
         // writes string to file
-        fwrite(gcode, 1, ::strlen(gcode), this->f);
+        const size_t len = ::strlen(gcode);
+        errno = 0;
+        if (::fwrite(gcode, 1, len, this->f) != len && m_write_errno == 0)
+            m_write_errno = errno;
         //FIXME don't allocate a string, maybe process a batch of lines?
         m_processor.process_buffer(std::string(gcode));
     }
@@ -12669,7 +12654,8 @@ std::string GCode::retract(bool toolchange, bool is_last_retraction, LiftType li
         lift_type = LiftType::NormalLift;
     }
     // wipe (if it's enabled for this extruder and we have a stored wipe path and no-zero wipe distance)
-    if (FILAMENT_CONFIG(wipe) && m_wipe.has_path() && scale_(FILAMENT_CONFIG(wipe_distance)) > SCALED_EPSILON) {
+    const bool wiped = FILAMENT_CONFIG(wipe) && m_wipe.has_path() && scale_(FILAMENT_CONFIG(wipe_distance)) > SCALED_EPSILON;
+    if (wiped) {
         Wipe::RetractionValues wipeRetractions = m_wipe.calculateWipeRetractionLengths(*this, toolchange);
         gcode += toolchange ? m_writer.retract_for_toolchange(true, wipeRetractions.retraction_length_before_wipe) :
                               m_writer.retract(true, wipeRetractions.retraction_length_before_wipe);
@@ -12683,8 +12669,10 @@ std::string GCode::retract(bool toolchange, bool is_last_retraction, LiftType li
         (the extruder might be already retracted fully or partially). We call these
         methods even if we performed wipe, since this will ensure the entire retraction
         length is honored in case wipe path was too short.  */
-    if ((!this->on_first_layer()  || this->config().bottom_surface_pattern != InfillPattern::ipHilbertCurve) &&
-	    (role != erTopSolidInfill || this->config().top_surface_pattern    != InfillPattern::ipHilbertCurve))
+    // Hilbert curve surfaces skip the retraction of a travel, but not a toolchange's, nor the rest of one a wipe has started.
+    if (wiped || toolchange ||
+        ((!this->on_first_layer()  || this->config().bottom_surface_pattern != InfillPattern::ipHilbertCurve) &&
+	     (role != erTopSolidInfill || this->config().top_surface_pattern    != InfillPattern::ipHilbertCurve)))
         gcode += toolchange ? m_writer.retract_for_toolchange() : m_writer.retract();
 
     gcode += m_writer.reset_e();
@@ -13182,8 +13170,10 @@ std::string GCode::set_extruder(unsigned int new_filament_id, double print_z, bo
     // Process the custom change_filament_gcode.
     std::string change_filament_gcode = m_config.change_filament_gcode.value;
 
-    // Move the lift gcode here which is in the change_filament_gcode originally
-    change_filament_gcode = this->retract(false, false, LiftType::SpiralLift, true) + change_filament_gcode;
+    // Move the lift gcode here which is in the change_filament_gcode originally. It follows the Z hop type.
+    const LiftType change_lift_type = m_writer.filament() != nullptr ? lift_type_in_place(ZHopType(FILAMENT_CONFIG(z_hop_types))) :
+                                                                       LiftType::NormalLift;
+    change_filament_gcode = this->retract(false, false, change_lift_type, true) + change_filament_gcode;
 
     std::string toolchange_gcode_parsed;
     //Orca: Ignore change_filament_gcode if is the first call for a tool change and manual_filament_change is enabled
