@@ -1,4 +1,5 @@
 #include <catch2/catch_all.hpp>
+#include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
 
@@ -197,6 +198,23 @@ TEST_CASE("PrusaSlicer keys and values are translated to this fork's", "[OtherSl
         CHECK(out["filament_flow_ratio"] == json::array({"0.98"}));
         CHECK_FALSE(out.contains("filament_max_volumetric_speed")); // 0 = no limit there
         CHECK(out["compatible_printers_condition"] == "printer_notes=~/.*PRINTER_VENDOR_PRUSA3D.*/");
+    }
+    SECTION("filament overrides left as nil")
+    {
+        // PrusaSlicer writes "nil" for a filament override that is not set. Some of these options
+        // are not nullable here, and deserializing "nil" into one threw out of the import.
+        std::map<std::string, std::string> ini = {{"temperature", "215"}};
+        for (const char *key : {"filament_deretract_speed", "filament_retract_before_travel", "filament_retract_before_wipe",
+                                "filament_retract_layer_change", "filament_retract_length", "filament_retract_length_toolchange",
+                                "filament_retract_lift", "filament_retract_lift_above", "filament_retract_lift_below",
+                                "filament_retract_restart_extra", "filament_retract_restart_extra_toolchange",
+                                "filament_retract_speed", "filament_seam_gap_distance", "filament_travel_lift_before_obstacle",
+                                "filament_travel_max_lift", "filament_travel_ramping_lift", "filament_travel_slope",
+                                "filament_wipe", "idle_temperature"})
+            ini[key] = "nil";
+        json out;
+        REQUIRE_NOTHROW(out = translate_prusa(ini, Kind::Filament));
+        CHECK(out["nozzle_temperature"] == json::array({"215"}));
     }
     SECTION("printer")
     {

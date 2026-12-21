@@ -9,6 +9,9 @@
 #include <sstream>
 
 #include <boost/algorithm/string.hpp>
+#include <boost/algorithm/string/classification.hpp>
+#include <boost/algorithm/string/split.hpp>
+#include <boost/algorithm/string/trim.hpp>
 #include <boost/filesystem.hpp>
 #include <boost/log/trivial.hpp>
 #include <boost/nowide/cstdlib.hpp>
@@ -191,21 +194,28 @@ json to_json_value(std::string &key, std::string value)
     std::unique_ptr<ConfigOption> opt(def->create_empty_option());
     if (opt == nullptr)
         return {};
-    if (def->is_scalar()) {
-        if (opt->deserialize(value))
-            return value;
-        // A per-extruder value from PrusaSlicer where this fork has one setting: the first one.
-        std::vector<std::string> items;
-        boost::split(items, value, boost::is_any_of(",;"));
-        std::string first = boost::trim_copy(items.front());
-        if (first.size() >= 2 && first.front() == '"' && first.back() == '"')
-            first = first.substr(1, first.size() - 2);
-        if (items.size() > 1 && opt->deserialize(first))
-            return first;
+    // deserialize() throws rather than returning false for "nil" (PrusaSlicer's "not overridden",
+    // e.g. filament_retract_length = nil) where this fork's option is not nullable. Such a value is
+    // dropped like any other that does not parse, so the setting keeps its inherited value.
+    try {
+        if (def->is_scalar()) {
+            if (opt->deserialize(value))
+                return value;
+            // A per-extruder value from PrusaSlicer where this fork has one setting: the first one.
+            std::vector<std::string> items;
+            boost::split(items, value, boost::is_any_of(",;"));
+            std::string first = boost::trim_copy(items.front());
+            if (first.size() >= 2 && first.front() == '"' && first.back() == '"')
+                first = first.substr(1, first.size() - 2);
+            if (items.size() > 1 && opt->deserialize(first))
+                return first;
+            return {};
+        }
+        if (!opt->deserialize(value))
+            return {};
+    } catch (const ConfigurationError &) {
         return {};
     }
-    if (!opt->deserialize(value))
-        return {};
     return static_cast<const ConfigOptionVectorBase *>(opt.get())->vserialize();
 }
 
