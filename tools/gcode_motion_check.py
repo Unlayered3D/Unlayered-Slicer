@@ -40,11 +40,10 @@ Exit 1 if any error.
 import argparse
 import math
 import re
+import statistics
 import sys
 from collections import defaultdict
 from pathlib import Path
-
-import numpy as np
 
 WORD = re.compile(r"([XYZABCEF])\s*(-?(?:\d+\.?\d*|\.\d+))", re.I)
 HEAD = re.compile(r"\s*([GM]\d+)", re.I)
@@ -258,7 +257,7 @@ def check(moves, mn, mx, speed, a):
             flows.append((m["e"] / length, ln))
 
     if flows:
-        med = float(np.median([f for f, _ in flows]))
+        med = float(statistics.median([f for f, _ in flows]))
         if med > 0:
             for f, ln in flows:
                 if f > med * a.flow_factor or f < med / a.flow_factor:
